@@ -5,6 +5,34 @@ from openai import OpenAI
 
 
 import hr_flow_report
+import threading
+from contextlib import contextmanager
+
+
+def _ai_limit():
+    try:
+        return max(1, int(os.getenv("ERNASA_AI_MAX_CONCURRENT_CALLS", "6")))
+    except ValueError:
+        return 6
+
+
+# Sunucu genelinde eşzamanlı OpenAI çağrısı sınırı (API hız limiti ve 512 MB bellek koruması).
+# Sınır doluysa çağrı en fazla 30 sn bekler; sonra açık bir "yoğunluk" hatası verir.
+_AI_SLOTS = threading.BoundedSemaphore(_ai_limit())
+
+
+class AIBusyError(RuntimeError):
+    pass
+
+
+@contextmanager
+def ai_slot(timeout=30):
+    if not _AI_SLOTS.acquire(timeout=timeout):
+        raise AIBusyError("AI servisi şu anda yoğun; lütfen kısa süre sonra tekrar deneyin.")
+    try:
+        yield
+    finally:
+        _AI_SLOTS.release()
 
 LOCAL_PREVIEW = os.getenv("ERNASA_IK_LOCAL_PREVIEW") == "1"
 if LOCAL_PREVIEW:
@@ -116,10 +144,11 @@ Bu örnekleri aynen tekrarlamak zorunda değilsin. Aynı sadelikte ve doğallık
 - Çıktıda yalnızca sorunun kendisi olsun.
 """
 
-    response = client.responses.create(
-        model="gpt-5",
-        input=prompt
-    )
+    with ai_slot():
+        response = client.responses.create(
+            model="gpt-5",
+            input=prompt
+        )
 
     question = response.output_text.strip()
 
@@ -213,9 +242,10 @@ KURALLAR:
 - Kısa, anlaşılır ve profesyonel yaz.
 """
 
-    response = client.with_options(timeout=90, max_retries=0).responses.create(
-        model="gpt-5",
-        input=prompt
-    )
+    with ai_slot():
+        response = client.with_options(timeout=90, max_retries=0).responses.create(
+            model="gpt-5",
+            input=prompt
+        )
 
     return hr_flow_report.normalize(response.output_text.strip())

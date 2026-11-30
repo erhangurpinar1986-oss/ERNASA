@@ -210,7 +210,17 @@ FLOW_AUTOMATION_DDL = (
         company_id BIGINT NOT NULL, application_id TEXT NOT NULL, reason_code TEXT NOT NULL,
         created_at TEXT NOT NULL, PRIMARY KEY(company_id, application_id, reason_code))""",
 )
-DDL = DDL + FLOW_AUTOMATION_DDL
+# Toplu ATS / davet güvenilirliği (30.11.2026): yalnızca ek tablo; deneme sayacı ve son hata kodu.
+FLOW_RELIABILITY_DDL = (
+    """CREATE TABLE IF NOT EXISTS flow_job_attempts (
+        kind TEXT NOT NULL CHECK(kind IN ('screening','booking')), job_id TEXT NOT NULL,
+        company_id BIGINT NOT NULL, application_id TEXT NOT NULL,
+        attempts INTEGER NOT NULL DEFAULT 0, last_error TEXT, updated_at TEXT NOT NULL,
+        PRIMARY KEY(kind, job_id))""",
+    """CREATE INDEX IF NOT EXISTS flow_job_attempts_application
+        ON flow_job_attempts(company_id, application_id)""",
+)
+DDL = DDL + FLOW_AUTOMATION_DDL + FLOW_RELIABILITY_DDL
 
 
 def initialize(cursor):

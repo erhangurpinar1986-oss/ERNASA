@@ -574,7 +574,8 @@ if (companyPortalPage) {
                 const records=el("div");
                 for(const c of data.candidates){
                     const panel=el("section","",{class:"saas-panel"});
-                    const score=c.match_score===null?"Kanıtlı puan yok":String(c.match_score)+" / 100";
+                    const score=c.analysis_state==="queued"?"ATS değerlendirmesi sırada":
+                        c.match_score===null?"Kanıtlı puan yok":String(c.match_score)+" / 100";
                     const coverage=c.coverage===null?"Kapsam hesaplanamadı":"Kanıt kapsamı: %"+c.coverage;
                     panel.append(el("h4",c.candidate),
                         el("p",c.position+" · "+c.source),
@@ -601,6 +602,16 @@ if (companyPortalPage) {
                             failed:"Randevu veya e-posta işlemi İK kontrolü gerektiriyor"
                         }[c.permission.booking_status];
                         if(bookingStatus) box.append(el("span",bookingStatus));
+                        if(manager()&&c.permission.booking_status==="failed"){
+                            box.append(action("Daveti yeniden dene",async button=>{
+                                button.disabled=true;
+                                try{
+                                    await api("flow/applications/"+encodeURIComponent(c.application_id)+"/booking/retry","POST");
+                                    notice("Davet işlemi yeniden sıraya alındı. Daha önce sağlayıcıya iletilmiş e-posta tekrar gönderilmez.");
+                                    await renderFlow();
+                                }catch(error){notice(error.message,true);button.disabled=false}
+                            }));
+                        }
                         if(c.permission.booked_at) box.append(el("span",
                             new Date(c.permission.booked_at).toLocaleString("tr-TR",{timeZone:"Europe/Istanbul"})));
                         if(manager()&&c.permission.status==="pending"){
@@ -1343,7 +1354,7 @@ if (companyPortalPage) {
             field("Başlangıç",input("starts_at","datetime-local",dateInput(row?.starts_at,zone),{required:""})),
             field("Bitiş",input("ends_at","datetime-local",dateInput(row?.ends_at,zone),{required:""})),
             field("Saat dilimi",input("timezone","text",zone,{required:""})),
-            field("Tür",select("kind",[["onsite","Yüz yüze"],["video","Video"],["phone","Telefon"]],row?.kind || "onsite")),
+            field("Tür",select("kind",[["onsite","Yüz yüze"],["video","Video"],["phone","Telefon"],["ai","AI mülakatı (görüşmeci takvimini meşgul etmez)"]],row?.kind || "onsite")),
             field("Notlar",textarea("notes",row?.notes || "",3000)),
             ...(row ? [field("Durum",select("status",Object.entries(scheduleLabels),row.status))] : [])
         ],row ? "Görüşmeyi güncelle" : "Görüşme planla",async data=>{

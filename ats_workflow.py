@@ -20,12 +20,20 @@ class Move(BaseModel):
     closure: Literal['negative','withdrawn','position_closed'] | None = None
 
 
+# Bir takvim kaydı AI mülakatı mı? Yeni kayıtlar kind='ai'; önceki sürümlerde HR FLOW'un 'video'
+# olarak yazdığı AI randevuları, randevu işine (flow_booking_jobs) bağlı oldukları için tanınır.
+AI_SCHEDULE_SQL = ("(s.kind='ai' OR EXISTS (SELECT 1 FROM flow_booking_jobs b "
+                   "WHERE b.company_id=s.company_id AND b.schedule_id=s.id))")
+
+
 class Schedule(BaseModel):
     interviewer_id: int = Field(gt=0)
     starts_at: str = Field(max_length=40)
     ends_at: str = Field(max_length=40)
     timezone: str = Field(default='Europe/Istanbul', max_length=80)
-    kind: Literal['video','onsite','phone']
+    # 'ai': ERNASA AI mülakatı. İnsan görüşmecinin takvimini meşgul etmez; farklı adaylar aynı
+    # saatte AI mülakatına katılabilir. İnsan mülakatlarında (video/onsite/phone) çakışma korunur.
+    kind: Literal['video','onsite','phone','ai']
     status: Literal['planned','completed','cancelled'] = 'planned'
     notes: str = Field(default='', max_length=3000)
     revision: int = Field(default=0,ge=0)
@@ -167,9 +175,14 @@ def save_schedule(actor, app_id, fields, schedule_id=None, *, active_cursor=None
         elif fields.status!='planned':
             raise HTTPException(400,'Yeni görüşme planlı durumda olmalıdır.')
         if fields.status=='planned':
-            cursor.execute("""SELECT 1 FROM ats_schedules WHERE company_id=? AND status='planned'
-                AND (interviewer_id=? OR application_id=?) AND id<>? AND starts_at<? AND ends_at>?""",
-                (actor.company_id,fields.interviewer_id,app_id,schedule_id or '',ends,starts))
+            # Aynı adayın çakışan iki randevusu her zaman engellenir (mükerrer mülakat koruması).
+            # Görüşmeci çakışması YALNIZ insan mülakatları arasında aranır; AI mülakatları
+            # (kind='ai' veya HR FLOW randevu işine bağlı eski kayıtlar) görüşmeciyi meşgul etmez.
+            cursor.execute(f"""SELECT 1 FROM ats_schedules s WHERE s.company_id=? AND s.status='planned'
+                AND s.id<>? AND s.starts_at<? AND s.ends_at>?
+                AND (s.application_id=? OR (? = 0 AND s.interviewer_id=? AND NOT {AI_SCHEDULE_SQL}))""",
+                (actor.company_id,schedule_id or '',ends,starts,app_id,
+                 1 if fields.kind=='ai' else 0,fields.interviewer_id))
             if cursor.fetchone():
                 raise HTTPException(409,'Bu zaman dilimi mevcut görüşmeyle çakışıyor.')
         values = (fields.interviewer_id,starts,ends,fields.timezone,fields.kind,fields.status,fields.notes.strip())

@@ -7,6 +7,7 @@ from datetime import datetime
 from html import escape as html_escape
 from email.utils import parseaddr
 import json
+import socket
 import os
 import re
 from urllib.error import HTTPError, URLError
@@ -18,7 +19,22 @@ class EmailConfigurationError(RuntimeError):
 
 
 class EmailDeliveryError(RuntimeError):
-    pass
+    """Gönderim hatası. retryable=True yalnızca iletinin sağlayıcıya ULAŞMADIĞI kesin olan
+    durumlardır (429 sınırı, 5xx, bağlantı kurulamadı). Zaman aşımı/belirsiz sonuç
+    retryable=False kalır: ileti gitmiş olabilir, otomatik tekrar mükerrer e-posta riski taşır."""
+
+    def __init__(self, message="", *, retryable=False):
+        super().__init__(message)
+        self.retryable = retryable
+
+
+def _retryable_status(status):
+    return status == 429 or 500 <= status < 600
+
+
+def _connection_never_opened(error):
+    reason = getattr(error, "reason", None)
+    return isinstance(reason, (ConnectionRefusedError, socket.gaierror))
 
 
 def _safe_provider_error(error: HTTPError) -> str:
@@ -173,8 +189,10 @@ def _send_brevo(*, api_key, sender, recipient, subject, text, html=None):
             meaning = "Brevo servisinde geçici hata var."
         else:
             meaning = "E-posta sağlayıcısı isteği reddetti."
-        raise EmailDeliveryError(f"Brevo HTTP {status}: {meaning}") from None
-    except (URLError, TimeoutError, OSError, ValueError, UnicodeError, TypeError):
+        raise EmailDeliveryError(f"Brevo HTTP {status}: {meaning}", retryable=_retryable_status(status)) from None
+    except (URLError, TimeoutError, OSError, ValueError, UnicodeError, TypeError) as exc:
+        if isinstance(exc, URLError) and _connection_never_opened(exc):
+            raise EmailDeliveryError("Brevo servisine bağlanılamadı.", retryable=True) from None
         raise EmailDeliveryError(
             "Brevo gönderim sonucu doğrulanamadı. Tekrar göndermeden önce işlem kayıtlarını kontrol edin."
         ) from None
@@ -254,9 +272,11 @@ def _send_text(recipient, subject, body, idempotency_key):
         with urlopen(request, timeout=15) as response:
             result = json.loads(response.read(8192))
     except HTTPError as exc:
-        raise EmailDeliveryError(_safe_provider_error(exc)) from None
-    except (URLError, TimeoutError, ValueError):
-        raise EmailDeliveryError("E-posta servisine erişilemedi veya geçerli yanıt alınamadı.") from None
+        raise EmailDeliveryError(_safe_provider_error(exc),
+                                 retryable=_retryable_status(int(getattr(exc, "code", 0) or 0))) from None
+    except (URLError, TimeoutError, ValueError) as exc:
+        raise EmailDeliveryError("E-posta servisine erişilemedi veya geçerli yanıt alınamadı.",
+                                 retryable=isinstance(exc, URLError) and _connection_never_opened(exc)) from None
     if not isinstance(result, dict) or not isinstance(result.get("id"), str) or not result["id"]:
         raise EmailDeliveryError("Kurumsal e-posta servisinden gönderim onayı alınamadı.")
     return result["id"]
@@ -336,9 +356,11 @@ def send_training_invitation(*, recipient, name, url, expires_at, idempotency_ke
         with urlopen(request, timeout=15) as response:
             result = json.loads(response.read(8192))
     except HTTPError as exc:
-        raise EmailDeliveryError(_safe_provider_error(exc)) from None
-    except (URLError, TimeoutError, ValueError):
-        raise EmailDeliveryError("E-posta servisine erişilemedi veya geçerli yanıt alınamadı.") from None
+        raise EmailDeliveryError(_safe_provider_error(exc),
+                                 retryable=_retryable_status(int(getattr(exc, "code", 0) or 0))) from None
+    except (URLError, TimeoutError, ValueError) as exc:
+        raise EmailDeliveryError("E-posta servisine erişilemedi veya geçerli yanıt alınamadı.",
+                                 retryable=isinstance(exc, URLError) and _connection_never_opened(exc)) from None
     if not isinstance(result, dict) or not isinstance(result.get("id"), str) or not result["id"]:
         raise EmailDeliveryError("E-posta servisi gönderim onayı döndürmedi.")
     return result["id"]

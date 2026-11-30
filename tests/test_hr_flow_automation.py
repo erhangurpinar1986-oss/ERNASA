@@ -19,10 +19,16 @@ import ats
 import database
 import hr_flow_automation as auto
 import hr_flow_decisions
+import flow_candidate_notifications as planner
 from tests.test_ats_public_cv import intake  # noqa: F401
 from tests.test_hr_flow_decision_center import SYNTHETIC_REPORT, flow  # noqa: F401
 
 pytestmark = pytest.mark.parametrize("intake", ["sqlite", "postgres"], indirect=True)
+def subject(event):
+    """Konu satırı onaylı bildirim kataloğundan gelir (metin değişikliği testi kırmaz)."""
+    return "ERNASA · " + planner.EVENTS[event][0]
+
+
 ALL_DAY = auto.AutomationConfig(enabled=True, slot_weekdays=[1, 2, 3, 4, 5, 6, 7], slot_start="00:00",
                                 slot_end="23:30", slot_minutes=30)
 
@@ -180,8 +186,8 @@ def test_full_automation_without_hr_pre_approval(automated):
     assert a["client"].post("/api/interviews/" + token + "/start").status_code == 409
     a["notices"]()
     events = [n["subject"] for n in a["sent"]]
-    assert "ERNASA · Başvurunuz alındı" in events and "ERNASA · Mülakat randevunuz" in events
-    confirm = next(n for n in a["sent"] if n["subject"] == "ERNASA · Mülakat randevunuz")
+    assert subject("application_received") in events and subject("appointment_confirmed") in events
+    confirm = next(n for n in a["sent"] if n["subject"] == subject("appointment_confirmed"))
     assert f"{start:%d.%m.%Y %H:%M}" in confirm["body"]
     assert f"{start + timedelta(hours=8):%d.%m.%Y %H:%M}" in confirm["body"]
     assert "/basvuru-takip/" in confirm["body"]
@@ -196,18 +202,18 @@ def test_full_automation_without_hr_pre_approval(automated):
         idempotency_key="auto-reject-1"))
     assert "kuyruğa alındı" in result["notice"]
     a["notices"]()
-    completed = next(n for n in a["sent"] if n["subject"] == "ERNASA · Mülakatınız tamamlandı")
+    completed = next(n for n in a["sent"] if n["subject"] == subject("interview_completed"))
     survey = re.search(r"(/aday-deneyimi\?\S+)", completed["body"]).group(1)
     assert "değerlendirmenizi etkilemez" in completed["body"]
     assert a["client"].get(survey).status_code == 200  # mevcut anonim anket modülü
     a["notices"]()
-    rejection = next(n for n in a["sent"] if n["subject"] == "ERNASA · Başvurunuzun sonucu")
-    assert "olumsuz" in rejection["body"] and "Gizli iç gerekçe" not in rejection["body"]
+    rejection = next(n for n in a["sent"] if n["subject"] == subject("hr_rejected"))
+    assert planner.EVENTS["hr_rejected"][1] in rejection["body"] and "Gizli iç gerekçe" not in rejection["body"]
     assert "yapay zekâ vermez" in rejection["body"]
     # Aday takip sayfası güncel
     tracking = re.search(r"/basvuru-takip/([A-Za-z0-9_-]{43})", rejection["body"]).group(1)
     page = unescape(a["client"].get("/basvuru-takip/" + tracking).text)
-    assert "olumsuz sonuçlandı" in page and "Mülakat randevunuz — gönderildi" in page
+    assert "olumsuz sonuçlandı" in page and planner.EVENTS["appointment_confirmed"][0] + " — gönderildi" in page
     detail = hr_flow_decisions.detail(a["actor"], app_id)
     statuses = {n["event"]: n["status"] for n in detail["candidate_notices"]}
     assert statuses["hr_rejected"] == "provider_accepted" and statuses["interview_completed"] == "provider_accepted"
@@ -262,8 +268,8 @@ def test_reschedule_and_cancel_move_the_8_hour_window(automated):
                                        (token,))["expires_at"]) == third_start + timedelta(hours=8)
     a["notices"]()
     subjects = [n["subject"] for n in a["sent"]]
-    assert "ERNASA · Mülakat randevunuz güncellendi" in subjects
-    assert "ERNASA · Mülakat randevunuz iptal edildi" in subjects
+    assert subject("appointment_rescheduled") in subjects
+    assert subject("appointment_cancelled") in subjects
 
 
 def test_expired_window_closes_link_and_started_interview_cannot_be_rescheduled(automated):
@@ -290,23 +296,33 @@ def test_expired_window_closes_link_and_started_interview_cannot_be_rescheduled(
     assert error.value.status_code == 409
 
 
-def test_conflicting_slot_and_unoffered_slot_are_rejected(automated):
+def test_conflicting_slot_and_unoffered_slot_are_rejected(automated, monkeypatch):
+    """AI mülakatı: farklı adaylar aynı saati seçebilir; yalnızca saat kapasitesi dolunca saat sunulmaz."""
     a = automated
     first_app = a["apply"]("Deniz Çakışma", "deniz.cakisma@example.test")
     second_app = a["apply"]("Ece Çakışma", "ece.cakisma@example.test")
+    third_app = a["apply"]("Fikret Kapasite", "fikret.kapasite@example.test")
     a["screen"]()
     a["book"]()
-    url_1, url_2 = a["booking_url"]("deniz.cakisma@example.test"), a["booking_url"]("ece.cakisma@example.test")
+    url_1, url_2, url_3 = (a["booking_url"](e) for e in ("deniz.cakisma@example.test", "ece.cakisma@example.test",
+                                                          "fikret.kapasite@example.test"))
     _, options = a["slots"](url_1)
     slot = options[6]
     a["client"].post(url_1, data={"starts_at": slot})
     _, options_2 = a["slots"](url_2)
-    assert slot not in options_2  # dolu saat artık sunulmuyor
-    response = a["client"].post(url_2, data={"starts_at": slot})
-    assert response.status_code == 409 and "artık uygun değil" in unescape(response.text)
-    assert _one("SELECT status FROM flow_booking_jobs WHERE application_id=?", (second_app,))["status"] == "waiting"
+    assert slot in options_2  # AI mülakatı görüşmeciyi meşgul etmez
+    assert a["client"].post(url_2, data={"starts_at": slot}, follow_redirects=False).status_code == 303
+    assert _one("SELECT status FROM flow_booking_jobs WHERE application_id=?", (second_app,))["status"] == "booked"
     assert _one("SELECT status FROM flow_booking_jobs WHERE application_id=?", (first_app,))["status"] == "booked"
-
+    kinds = {r["kind"] for r in _all("SELECT kind FROM ats_schedules WHERE application_id IN (?,?)", (first_app, second_app))}
+    assert kinds == {"ai"}
+    # Kapasite 2 iken üçüncü aday aynı saati göremez; doğrudan gönderim de reddedilir
+    monkeypatch.setenv("ERNASA_AI_SLOT_CAPACITY", "2")
+    _, options_3 = a["slots"](url_3)
+    assert slot not in options_3
+    response = a["client"].post(url_3, data={"starts_at": slot})
+    assert response.status_code == 409 and "artık uygun değil" in unescape(response.text)
+    assert _one("SELECT status FROM flow_booking_jobs WHERE application_id=?", (third_app,))["status"] == "waiting"
 
 def test_unprocessable_applications_go_to_review_without_invite(automated, monkeypatch):
     a = automated

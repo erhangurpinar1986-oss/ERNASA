@@ -2,6 +2,7 @@ from contextlib import closing
 from datetime import datetime, timedelta, timezone
 from zoneinfo import ZoneInfo
 import json
+import os
 
 from fastapi import HTTPException
 
@@ -145,6 +146,33 @@ def availability(cursor, interview, tenant, now=None):
     return {"state":state,"starts_at":start_at.isoformat(),"expires_at":end_at.isoformat()}
 
 
+def max_active_interviews():
+    try:
+        return max(1, int(os.getenv("ERNASA_AI_MAX_ACTIVE_INTERVIEWS", "40")))
+    except ValueError:
+        return 40
+
+
+def require_capacity(cursor, now=None):
+    """Sunucu ve AI API kapasitesi: son 90 dakikada başlamış ve hâlâ süren AI mülakatı sayısı
+    sınırı aşarsa yeni başlatma geçici olarak reddedilir (429). 8 saatlik erişim penceresi
+    korunur; aday birkaç dakika sonra yeniden başlatabilir. Devam eden mülakatlar etkilenmez."""
+    since = ((now or datetime.now(timezone.utc)) - timedelta(minutes=90)).isoformat()
+    try:
+        cursor.execute("SAVEPOINT interview_capacity")
+        cursor.execute("""SELECT COUNT(*) AS n FROM flow_candidate_events e
+            JOIN interview_links i ON i.company_id=e.company_id AND i.application_id=e.application_id
+            WHERE e.event='interview_started' AND e.occurred_at>=? AND i.status='started'""", (since,))
+        active = cursor.fetchone()["n"]
+        cursor.execute("RELEASE SAVEPOINT interview_capacity")
+    except Exception:
+        cursor.execute("ROLLBACK TO SAVEPOINT interview_capacity")
+        return
+    if active >= max_active_interviews():
+        raise HTTPException(429, "Şu anda çok sayıda mülakat aynı anda sürüyor. Bağlantınız geçerliliğini "
+                                 "korur; lütfen birkaç dakika sonra tekrar başlatın.")
+
+
 def start(token, tenant, deadline_passed, intro, generate):
     expired = False
     with write(tenant) as cursor:
@@ -156,12 +184,15 @@ def start(token, tenant, deadline_passed, intro, generate):
             local = datetime.fromisoformat(window["starts_at"]).astimezone(ZoneInfo("Europe/Istanbul"))
             raise HTTPException(409,f"Görüşme başlangıcı {local:%d.%m.%Y %H:%M} (Türkiye saati).")
         status = interview['status']
+        if status == 'superseded':
+            raise HTTPException(410, 'Bu mülakat bağlantısı İK tarafından yenilendi. Lütfen e-postanıza gönderilen en güncel bağlantıyı kullanın.')
         if status == 'completed':
             raise HTTPException(409, 'Bu mülakat zaten tamamlandı.')
         if status == 'expired' or (status in ('waiting','created','opened') and (window['state']=='expired' if window else deadline_passed(interview))):
             cursor.execute("UPDATE interview_links SET status='expired' WHERE token=?", (token,))
             expired = True
         elif status in ('waiting','created','opened'):
+            require_capacity(cursor)
             cursor.execute("UPDATE interview_links SET status='started' WHERE token=?", (token,))
             import hr_flow_decisions
             hr_flow_decisions.interview_event(cursor, token, tenant, "interview_started")
