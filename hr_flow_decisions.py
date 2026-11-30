@@ -621,6 +621,7 @@ def detail(actor, app_id):
         "trainings": trainings,
         "case_id": case["id"] if case else None,
         "can_decide": can_decide,
+        "can_manage_links": actor.role in MANAGERS,
         "decision_help": None if can_decide else (
             "Karar yalnızca firma yöneticisi tarafından verilir." if actor.role not in MANAGERS else
             "Karar için tamamlanmış mülakat ve AI raporu gerekir (şu an: " + STATE_LABELS[state] + ")."),

@@ -210,6 +210,19 @@ def _review(cursor, company_id, application_id, reason):
 
 
 # ---------------------------------------------------------------- ATS sonrası otomatik geçiş
+def manually_progressed(cursor, company_id, application_id):
+    """Aday otomasyon dışında zaten ilerletilmiş mi? (mülakat bağlantısı, HR FLOW dosyası,
+    randevu işi veya İK kararı). Öyleyse otomatik davet/e-posta üretilmez."""
+    for sql in ("SELECT 1 FROM interview_links WHERE company_id=? AND application_id=? LIMIT 1",
+                "SELECT 1 FROM selin_cases WHERE company_id=? AND application_id=? LIMIT 1",
+                "SELECT 1 FROM flow_booking_jobs WHERE company_id=? AND application_id=? LIMIT 1",
+                "SELECT 1 FROM flow_hr_decisions WHERE company_id=? AND application_id=? LIMIT 1"):
+        cursor.execute(sql, (company_id, application_id))
+        if cursor.fetchone():
+            return True
+    return False
+
+
 def on_screened(company_id, application_id, document_id):
     """ATS sonucu kaydedildikten sonra çağrılır. Aday bazında İK onayı istemez."""
     import hr_flow_booking
@@ -240,7 +253,8 @@ def on_screened(company_id, application_id, document_id):
             except (ValueError, TypeError):
                 details = {}
             if (state == "review_required" and details.get("text_extraction_status") == "unreadable"
-                    and not app["conflict"]):
+                    and details.get("final") and not app["conflict"]
+                    and not manually_progressed(cursor, company_id, application_id)):
                 stage_notice(cursor, company_id, application_id, "cv_unreadable", document_id)
             return "review"
         if app["conflict"]:
@@ -254,6 +268,8 @@ def on_screened(company_id, application_id, document_id):
             return "review"
         if hr_flow_screening.interview_permission(cursor, company_id, application_id):
             return "existing"  # geçmiş izin/mülakat kayıtları korunur
+        if manually_progressed(cursor, company_id, application_id):
+            return "existing"  # elle ilerletilmiş aday: mükerrer davet/e-posta gönderilmez
         permission = {"id": uuid4().hex, "application_id": application_id, "document_id": document_id}
         when = stamp()
         cursor.execute("""INSERT INTO flow_interview_permissions
@@ -278,16 +294,30 @@ def window_text(start):
             f"Mülakat bağlantısı erişim bitişi: {local_e:%d.%m.%Y %H:%M} (Türkiye saati, 8 saat)")
 
 
+def ai_slot_capacity():
+    """Aynı başlangıç saatini seçebilecek en fazla AI mülakatı (firma başına). Mülakat bağlantısı
+    8 saat açık kaldığı için gerçek eşzamanlılık ayrıca start() kapasite sınırıyla korunur."""
+    try:
+        return max(1, min(500, int(os.getenv("ERNASA_AI_SLOT_CAPACITY", "25"))))
+    except ValueError:
+        return 25
+
+
 def _taken(cursor, config):
-    cursor.execute("""SELECT starts_at FROM ats_schedules WHERE company_id=? AND interviewer_id=?
-        AND status='planned'""", (config["company_id"], config["manager_id"]))
-    taken = set()
+    """Dolu sayılan AI saatleri: yalnızca kapasitesi dolan başlangıç saatleri. AI mülakatları
+    yöneticinin (insan) takvimini meşgul etmez; farklı adaylar aynı saati seçebilir."""
+    import ats_workflow as workflow
+    cursor.execute(f"""SELECT s.starts_at FROM ats_schedules s WHERE s.company_id=?
+        AND s.status='planned' AND {workflow.AI_SCHEDULE_SQL}""", (config["company_id"],))
+    counts = {}
     for row in cursor.fetchall():
         try:
-            taken.add(datetime.fromisoformat(row["starts_at"]).astimezone(LOCAL_ZONE).strftime("%Y-%m-%dT%H:%M"))
+            key = datetime.fromisoformat(row["starts_at"]).astimezone(LOCAL_ZONE).strftime("%Y-%m-%dT%H:%M")
         except (TypeError, ValueError):
             continue
-    return taken
+        counts[key] = counts.get(key, 0) + 1
+    capacity = ai_slot_capacity()
+    return {key for key, count in counts.items() if count >= capacity}
 
 
 def offered_slots(cursor, config, *, now=None, days=14, keep=None):
@@ -408,7 +438,7 @@ def change(token, slug, local_start=None, *, cancel=False):
         require_offered(cursor, tenant, app_id, local_start)
         schedule = ats_workflow.save_schedule(actor, app_id, ats_workflow.Schedule(
             interviewer_id=job["manager_id"], starts_at=start.isoformat(),
-            ends_at=(start + timedelta(minutes=30)).isoformat(), kind="video",
+            ends_at=(start + timedelta(minutes=30)).isoformat(), kind="ai",
             notes="Aday tarafından ERNASA HR FLOW üzerinden yeniden seçildi."), active_cursor=cursor)
         _move_link(cursor, tenant, app_id, old, schedule["id"], start)
         confirmed = start.astimezone(timezone.utc).isoformat()
@@ -581,6 +611,11 @@ def sweep(now=None):
     """Periyodik: mülakat hatırlatması ve uzun beklemede durum bilgilendirmesi (yalnız gerçek durumlardan)."""
     now = now or now_utc()
     staged = 0
+    try:  # yarım kalan ATS/davet süreçlerini tamamla (sınırlı, idempotent); bildirim taramasını engellemez
+        import hr_flow_screening
+        hr_flow_screening.reconcile()
+    except Exception as error:
+        LOG.warning("FLOW reconcile unavailable (%s)", type(error).__name__)
     with closing(get_connection()) as db:
         cursor = db.cursor()
         cursor.execute("""SELECT ap.company_id,ap.application_id,ap.confirmed_at FROM flow_candidate_appointment ap
@@ -611,12 +646,15 @@ def sweep(now=None):
             WHERE a.closure IS NULL AND p.id IS NULL AND e.candidate_id IS NULL
                 AND a.created_at >= ?
                 AND s.analysis_state='review_required'
-                AND s.details_json LIKE '%"unreadable"%'
+                AND s.details_json LIKE ? AND s.details_json LIKE ?
             ORDER BY a.created_at DESC LIMIT 30""",
-            (stamp(now - timedelta(days=7)),))
+            # PostgreSQL (psycopg2) sabit '%' karakterini parametre işareti sayar; desen parametre olarak verilir.
+            (stamp(now - timedelta(days=7)), '%"unreadable"%', '%"final": true%'))
         unreadable = [dict(r) for r in cursor.fetchall()]
     for item in unreadable:
         with write(item["company_id"]) as cursor:
+            if manually_progressed(cursor, item["company_id"], item["application_id"]):
+                continue  # İK elle ilerletmiş: "CV okunamadı" bildirimi gönderilmez
             if not _final_decision(cursor, item["company_id"], item["application_id"]):
                 if stage_notice(cursor, item["company_id"], item["application_id"],
                                 "cv_unreadable", item["document_id"]):

@@ -115,7 +115,8 @@ def test_hr_screens_automation_settings_reports_and_notifications(scene):
             assert "Aday bilgilendirmeleri (otomatik akış)" in panel.text_content()
             assert "Sağlayıcı kabul etti" in panel.text_content()
             page.screenshot(path=str(SHOTS / f"auto_04_bildirimler_{device}.png"))
-            page.locator("details.flow-automation summary").click()
+            # Bölüm main'de varsayılan açık gelir; tıklama kapatır. Açık olduğundan emin ol.
+            page.evaluate("document.querySelector('details.flow-automation').open = true")
             page.wait_for_selector(".hdc-autoform input[name=enabled]")
             assert page.locator(".hdc-autoform input[name=enabled]").is_checked()
             page.locator("details.flow-automation").scroll_into_view_if_needed()

@@ -29,6 +29,7 @@ CHILDREN = (
     ("flow_candidate_tracking","application_id","application"),
     ("flow_candidate_requests","application_id","application"),
     ("flow_automation_reviews","application_id","application"),
+    ("flow_job_attempts","application_id","application"),
     ("ats_evaluations","application_id","application"),
     ("ats_notes","application_id","application"),
     ("ats_notices","application_id","application"),

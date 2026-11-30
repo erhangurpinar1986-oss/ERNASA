@@ -88,7 +88,7 @@ def confirm(token, slug, local_start):
         hr_flow_automation.require_offered(cursor, tenant, app_id, local_start)
         fields = ats_workflow.Schedule(
             interviewer_id=job["manager_id"], starts_at=start.isoformat(),
-            ends_at=(start + timedelta(minutes=30)).isoformat(), kind="video",
+            ends_at=(start + timedelta(minutes=30)).isoformat(), kind="ai",
             notes="Aday tarafından ERNASA HR FLOW üzerinden seçildi.")
         schedule = ats_workflow.save_schedule(actor, app_id, fields, active_cursor=cursor)
         confirmed = start.astimezone(timezone.utc).isoformat()
@@ -109,11 +109,83 @@ def confirm(token, slug, local_start):
                 WHERE company_id=? AND application_id=?""", (stamp,tenant,app_id))
 
 
+MAX_SEND_ATTEMPTS = 4
+STALE_CLAIM = timedelta(minutes=15)
+
+
+def recover_stale(now=None):
+    """Yeniden başlatma/çökme nedeniyle 'sending' veya 'dispatching' durumunda kalan işleri
+    güvenli şekilde sonuçlandırır. Sağlayıcı kabulü kesin değilse e-posta TEKRAR GÖNDERİLMEZ:
+    iş İK kontrolüne bırakılır (mükerrer e-posta koruması)."""
+    now = now or datetime.now(timezone.utc)
+    cutoff = (now - STALE_CLAIM).isoformat()
+    with closing(get_connection()) as db:
+        cursor = db.cursor()
+        cursor.execute("""SELECT company_id,application_id,status FROM flow_booking_jobs
+            WHERE status IN ('sending','dispatching') AND updated_at<?""", (cutoff,))
+        stale = [dict(row) for row in cursor.fetchall()]
+    fixed = 0
+    for job in stale:
+        tenant, app_id = job["company_id"], job["application_id"]
+        with recruitment.write(tenant) as cursor:
+            if job["status"] == "sending":
+                cursor.execute("""SELECT status FROM flow_contact_outbox WHERE company_id=? AND application_id=?
+                    AND purpose='availability_request'""", (tenant, app_id))
+                row = cursor.fetchone()
+                accepted = bool(row and row["status"] in ("provider_accepted", "delivered"))
+                target, code = ("waiting", None) if accepted else ("failed", "send_unconfirmed")
+            else:
+                cursor.execute("""SELECT 1 FROM selin_cases WHERE company_id=? AND application_id=?
+                    AND status='interview_invited'""", (tenant, app_id))
+                target, code = ("finished", None) if cursor.fetchone() else ("failed", "dispatch_unconfirmed")
+            cursor.execute("""UPDATE flow_booking_jobs SET status=?,error_code=?,updated_at=?
+                WHERE company_id=? AND application_id=? AND status=? AND updated_at<?""",
+                (target, code, ats.now(), tenant, app_id, job["status"], cutoff))
+            fixed += cursor.rowcount
+    return fixed
+
+
+def retry_failed(actor, application_id):
+    """İK yöneticisinin açık kararıyla başarısız uygunluk/davet işini yeniden kuyruğa alır.
+    Sağlayıcının daha önce kabul ettiği bir e-posta veya oluşmuş mülakat varsa reddedilir."""
+    if actor.role not in recruitment.MANAGERS:
+        raise HTTPException(403, "Yeniden gönderimi yalnızca İK yöneticisi başlatabilir.")
+    with recruitment.write(actor.company_id) as cursor:
+        ats.application(cursor, actor, application_id)
+        cursor.execute("""SELECT * FROM flow_booking_jobs WHERE company_id=? AND application_id=?""",
+                       (actor.company_id, application_id))
+        job = cursor.fetchone()
+        if not job or job["status"] != "failed":
+            raise HTTPException(409, "Yalnızca başarısız durumdaki davet işlemleri yeniden başlatılabilir.")
+        cursor.execute("""SELECT 1 FROM interview_links WHERE company_id=? AND application_id=? LIMIT 1""",
+                       (actor.company_id, application_id))
+        if cursor.fetchone():
+            raise HTTPException(409, "Bu adayın mülakat bağlantısı zaten var; mükerrer davet gönderilmez.")
+        if job["schedule_id"]:
+            target = "booked"  # saat seçilmiş, mülakat daveti oluşturulamamış
+        else:
+            cursor.execute("""SELECT status FROM flow_contact_outbox WHERE company_id=? AND application_id=?
+                AND purpose='availability_request'""", (actor.company_id, application_id))
+            row = cursor.fetchone()
+            if row and row["status"] in ("provider_accepted", "delivered"):
+                raise HTTPException(409, "Uygunluk e-postası sağlayıcı tarafından zaten kabul edilmiş; tekrar gönderilmez.")
+            target = "pending_email"
+            cursor.execute("""UPDATE flow_contact_outbox SET status='prepared',updated_at=?
+                WHERE company_id=? AND application_id=? AND purpose='availability_request'""",
+                (ats.now(), actor.company_id, application_id))
+        cursor.execute("""UPDATE flow_booking_jobs SET status=?,error_code=NULL,updated_at=?
+            WHERE company_id=? AND application_id=? AND status='failed'""",
+            (target, ats.now(), actor.company_id, application_id))
+        cursor.execute("DELETE FROM flow_job_attempts WHERE kind='booking' AND job_id=?", (application_id,))
+        recruitment.record(cursor, actor, "flow_booking_retry", application_id)
+    return {"status": target}
+
+
 def process_one(create_case, send_availability=invite_email.send_availability):
     with closing(get_connection()) as db:
         cursor = db.cursor()
         cursor.execute("""SELECT * FROM flow_booking_jobs WHERE status IN ('pending_email','booked')
-            ORDER BY updated_at LIMIT 1""")
+            AND updated_at<=? ORDER BY updated_at LIMIT 1""", (ats.now(),))
         job = cursor.fetchone()
     if not job:
         return False
@@ -158,6 +230,21 @@ def process_one(create_case, send_availability=invite_email.send_availability):
                     (case["id"],tenant,app_id))
     except Exception as error:
         error_code = type(error).__name__
+        # Otomatik tekrar yalnızca uygunluk e-postası aşamasında: mülakat daveti (dispatch) mülakat
+        # bağlantısı ürettiği için tekrar edilmez; İK kontrolüne bırakılır.
+        retryable = sending and getattr(error, "retryable", False) is True
+        if retryable:
+            with recruitment.write(tenant) as cursor:
+                import hr_flow_screening
+                attempts = hr_flow_screening.record_attempt(cursor, "booking", app_id, tenant, app_id, error_code)
+                if attempts < MAX_SEND_ATTEMPTS:
+                    # İleti sağlayıcıya ulaşmadı (429/5xx/bağlantı yok): aynı işi artan beklemeyle tekrar dene.
+                    later = (datetime.now(timezone.utc) + timedelta(minutes=2 ** attempts)).isoformat()
+                    cursor.execute("""UPDATE flow_booking_jobs SET status=?,error_code=?,updated_at=?
+                        WHERE company_id=? AND application_id=? AND status=?""",
+                        (job["status"], "retry:" + error_code, later, tenant, app_id, claim))
+                    logging.getLogger(__name__).warning("FLOW booking retry scheduled (%s, %s)", error_code, attempts)
+                    return True
         logging.getLogger(__name__).warning("FLOW booking requires review (%s)",error_code)
         with recruitment.write(tenant) as cursor:
             cursor.execute("""UPDATE flow_booking_jobs SET status='failed',error_code=?,updated_at=?
@@ -170,8 +257,13 @@ def process_one(create_case, send_availability=invite_email.send_availability):
 
 
 async def worker(create_case, stop):
+    loop = asyncio.get_running_loop()
+    last_recovery = 0.0
     while not stop.is_set():
         try:
+            if loop.time() - last_recovery > 60:
+                last_recovery = loop.time()
+                await asyncio.to_thread(recover_stale)
             if await asyncio.to_thread(process_one, create_case):
                 continue
         except Exception as error:

@@ -11,6 +11,7 @@ import json
 import logging
 from contextlib import closing
 from datetime import datetime, timedelta, timezone
+from time import monotonic
 from types import SimpleNamespace
 from uuid import uuid4
 
@@ -25,6 +26,50 @@ from recruitment import write
 
 def now():
     return datetime.now(timezone.utc).isoformat()
+
+
+# Toplu ATS güvenilirliği: her aday bağımsız bir kuyruk işidir.
+LEASE = timedelta(minutes=10)        # işlenen iş, çöken/yeniden başlayan işçiden sonra yeniden alınabilir
+MAX_ATTEMPTS = 5                     # geçici hatalarda en fazla deneme
+BATCH_BUDGET_SECONDS = 25            # toplu istekte senkron analiz bütçesi (HTTP zaman aşımı öncesi)
+TECHNICAL_REASONS = ("Belge analizi başarısız; manuel kontrol gerekiyor.",
+                     "CV incelenemedi; manuel kontrol gerekiyor.")
+FINAL_TECHNICAL_REASON = ("ATS değerlendirmesi teknik nedenlerle {n} denemede tamamlanamadı; "
+                          "manuel kontrol gerekiyor. Aday otomatik reddedilmedi.")
+
+
+class TransientScreeningError(RuntimeError):
+    """Geçici hata (servis meşgul, zaman aşımı, bellek, eşzamanlı değişiklik): kalıcı sonuç yazılmaz."""
+
+
+def _later(delta):
+    return (datetime.now(timezone.utc) + delta).isoformat()
+
+
+def reusable(existing, position_id, digest, criteria_digest):
+    """Önbellekteki sonuç yalnızca gerçek bir değerlendirme ise yeniden kullanılır.
+
+    Teknik hata sonuçları (eski sürümlerde kalıcı yazılmış olanlar dahil) ve metni okunamamış
+    belgeler kuyruk işiyle yeniden değerlendirilir; geçici bir hata adayı kalıcı puansız bırakmaz.
+    """
+    if not existing or existing["position_id"] != position_id or existing["cv_digest"] != digest \
+            or existing["criteria_digest"] != criteria_digest:
+        return False
+    try:
+        details = json.loads(existing["details_json"] or "{}")
+    except (ValueError, TypeError):
+        return False
+    return not needs_reanalysis(details)
+
+
+def needs_reanalysis(details):
+    """Yalnızca bu sürümden ÖNCE kalıcı yazılmış teknik hata / okunamadı sonuçları (final işareti
+    olmayan) bir kez yeniden değerlendirilir. Yeni analizlerin sonuçları 'final' işaretlidir;
+    gerçekten okunamayan veya kalıcı hatalı belge sonsuz döngüye girmez."""
+    if details.get("final"):
+        return False
+    return details.get("reason") in TECHNICAL_REASONS or details.get("text_extraction_status") in (
+        "unreadable", "technical_failure")
 
 
 def initialize_schema():
@@ -86,8 +131,9 @@ def interview_permission(c,tenant,application_id):
     return dict(row) if row else None
 
 
-def _screen_document(actor, position_id, cv_root, app_id, doc, criteria, criteria_digest, existing):
-    if existing and existing["position_id"]==position_id and existing["cv_digest"]==doc["digest"] and existing["criteria_digest"]==criteria_digest:
+def _screen_document(actor, position_id, cv_root, app_id, doc, criteria, criteria_digest, existing,
+                     *, force=False):
+    if not force and existing and reusable(existing, position_id, doc["digest"], criteria_digest):
         data=json.loads(existing["details_json"])
     else:
         try:
@@ -96,12 +142,20 @@ def _screen_document(actor, position_id, cv_root, app_id, doc, criteria, criteri
             # Access restriction and corrupted archives are not hidden.
             if exc.status_code==403:
                 raise
+            if exc.status_code==429 or exc.status_code>=500 or exc.status_code==409:
+                raise TransientScreeningError(f"HTTP {exc.status_code}") from None
             data={"match_score":None,"evidence_coverage":None,
                   "requirements":[],
-                  "reason":"Belge analizi başarısız; manuel kontrol gerekiyor."}
-        except (OSError,ValueError,RuntimeError):
+                  "reason":"Belge analizi başarısız; manuel kontrol gerekiyor.",
+                  "text_extraction_status":"technical_failure","final":True,
+                  "error_status":exc.status_code}
+        except (OSError,MemoryError,TimeoutError) as exc:
+            raise TransientScreeningError(type(exc).__name__) from None
+        except (ValueError,RuntimeError):
             data={"match_score":None,"evidence_coverage":None,
-                  "requirements":[],"reason":"CV incelenemedi; manuel kontrol gerekiyor."}
+                  "requirements":[],"reason":"CV incelenemedi; manuel kontrol gerekiyor.",
+                  "text_extraction_status":"technical_failure","final":True}
+        data["final"] = True  # bu sürümde üretilen analiz sonucu (atomik CV okuma ile)
         if not criteria:
             state="criteria_missing"
         elif data.get("match_score") is None:
@@ -113,7 +167,7 @@ def _screen_document(actor, position_id, cv_root, app_id, doc, criteria, criteri
             application = ats.application(c, actor, app_id)
             _, _, current_digest = _job_criteria(c, actor.company_id, position_id)
             if application["position_id"] != position_id or current_digest != criteria_digest:
-                raise HTTPException(409,"Pozisyon veya kriterler değişti. ATS değerlendirmesi yenileniyor.")
+                raise TransientScreeningError("criteria_changed")
             c.execute("""INSERT INTO flow_screening_results
                 (company_id,application_id,position_id,document_id,cv_digest,
                  criteria_digest,analysis_state,match_score,coverage,details_json,analyzed_at)
@@ -132,53 +186,173 @@ def _screen_document(actor, position_id, cv_root, app_id, doc, criteria, criteri
     return existing, data
 
 
-def process_one(cv_root):
+def record_attempt(c, kind, job_id, tenant, application_id, error):
+    """Deneme sayacı (ek tablo). Dönüş: bu işin toplam deneme sayısı."""
+    c.execute("""INSERT INTO flow_job_attempts(kind,job_id,company_id,application_id,attempts,last_error,updated_at)
+        VALUES(?,?,?,?,1,?,?) ON CONFLICT(kind,job_id) DO UPDATE SET
+        attempts=flow_job_attempts.attempts+1,last_error=excluded.last_error,updated_at=excluded.updated_at""",
+        (kind, job_id, tenant, application_id, str(error)[:80], now()))
+    c.execute("SELECT attempts FROM flow_job_attempts WHERE kind=? AND job_id=?", (kind, job_id))
+    return c.fetchone()["attempts"]
+
+
+def _attempt(c, tenant, doc_id, error, application_id=""):
+    return record_attempt(c, "screening", doc_id, tenant, application_id, error)
+
+
+def _store_final_failure(actor, position_id, app_id, doc, criteria_digest, attempts):
+    data={"match_score":None,"evidence_coverage":None,"requirements":[],
+          "reason":FINAL_TECHNICAL_REASON.format(n=attempts),
+          "text_extraction_status":"technical_failure","final":True,"attempts":attempts}
+    with write(actor.company_id) as c:
+        c.execute("""INSERT INTO flow_screening_results
+            (company_id,application_id,position_id,document_id,cv_digest,
+             criteria_digest,analysis_state,match_score,coverage,details_json,analyzed_at)
+            VALUES(?,?,?,?,?,?,'review_required',NULL,NULL,?,?)
+            ON CONFLICT(company_id,application_id,document_id) DO UPDATE SET
+                analysis_state=excluded.analysis_state,match_score=NULL,coverage=NULL,
+                details_json=excluded.details_json,analyzed_at=excluded.analyzed_at,
+                cv_digest=excluded.cv_digest,criteria_digest=excluded.criteria_digest,
+                position_id=excluded.position_id""",
+            (actor.company_id,app_id,position_id,doc["id"],doc["digest"],criteria_digest,
+             json.dumps(data,ensure_ascii=False),now()))
+
+
+def process_one(cv_root, *, on_screened=None):
+    """Kuyruktaki tek bir adayı işler. Adaylar birbirinden bağımsızdır: birinin hatası diğerini durdurmaz.
+
+    - İş önce kiralanır (available_at = şimdi + LEASE); eşzamanlı ikinci işçi aynı belgeyi almaz,
+      çöken işçinin işi kira bitince yeniden alınır.
+    - Geçici hatalar artan bekleme ile en fazla MAX_ATTEMPTS kez denenir; sonra nihai
+      'teknik inceleme' sonucu yazılır ve İK inceleme kuyruğuna düşer (otomatik ret yok).
+    """
+    stamp = now()
     with closing(get_connection()) as db:
         c = db.cursor()
-        c.execute("""SELECT q.company_id,q.application_id,q.document_id,a.position_id,d.digest
+        c.execute("""SELECT q.company_id,q.application_id,q.document_id,q.available_at,a.position_id,d.digest
             FROM flow_screening_jobs q
             JOIN ats_applications a ON a.id=q.application_id AND a.company_id=q.company_id
             JOIN ats_document_digests d ON d.document_id=q.document_id
                 AND d.company_id=q.company_id AND d.application_id=q.application_id
-            WHERE q.available_at<=? ORDER BY q.available_at,q.document_id LIMIT 1""", (now(),))
+            WHERE q.available_at<=? ORDER BY q.available_at,q.document_id LIMIT 1""", (stamp,))
         job = c.fetchone()
         if job is None:
             return False
-        tenant, app_id, doc_id = job["company_id"], job["application_id"], job["document_id"]
-        position_id = job["position_id"]
+        job = dict(job)
+    tenant, app_id, doc_id = job["company_id"], job["application_id"], job["document_id"]
+    position_id = job["position_id"]
+    with write(tenant) as c:
+        c.execute("""UPDATE flow_screening_jobs SET available_at=?
+            WHERE document_id=? AND company_id=? AND available_at=?""",
+            (_later(LEASE), doc_id, tenant, job["available_at"]))
+        if c.rowcount != 1:
+            return True  # başka bir işçi aldı
     # This internal actor can only process the tenant and document in a committed job.
     actor = SimpleNamespace(company_id=tenant, role="hr_manager", user_id=None)
+    doc = {"id":doc_id, "digest":job["digest"]}
     try:
         with closing(get_connection()) as db:
             c = db.cursor()
             _, criteria, criteria_digest = _job_criteria(c, tenant, position_id)
             existing = _result_row(c, tenant, app_id, doc_id)
-        _screen_document(actor, position_id, cv_root, app_id,
-                         {"id":doc_id, "digest":job["digest"]}, criteria, criteria_digest, existing)
+        _screen_document(actor, position_id, cv_root, app_id, doc, criteria, criteria_digest, existing)
     except Exception as error:
-        logging.getLogger(__name__).warning("ATS screening job deferred (%s)", type(error).__name__)
-        retry_at = (datetime.now(timezone.utc) + timedelta(minutes=1)).isoformat()
+        reason = getattr(error, "args", [""])[0] if isinstance(error, TransientScreeningError) else type(error).__name__
+        logging.getLogger(__name__).warning("ATS screening job deferred (%s)", reason or type(error).__name__)
         with write(tenant) as c:
-            c.execute("""UPDATE flow_screening_jobs SET available_at=?
-                WHERE company_id=? AND application_id=? AND document_id=?""",
-                (retry_at, tenant, app_id, doc_id))
-    else:
-        with write(tenant) as c:
-            c.execute("""DELETE FROM flow_screening_jobs
-                WHERE company_id=? AND application_id=? AND document_id=?""",
-                (tenant, app_id, doc_id))
-        # Issue #65: pozisyonda otomasyon açıksa aday bazında İK onayı istenmeden davet akışı başlar.
-        import hr_flow_automation
+            attempts = _attempt(c, tenant, doc_id, str(reason or type(error).__name__), app_id)
+            if attempts < MAX_ATTEMPTS:
+                c.execute("""UPDATE flow_screening_jobs SET available_at=?
+                    WHERE company_id=? AND application_id=? AND document_id=?""",
+                    (_later(timedelta(minutes=2 ** (attempts - 1))), tenant, app_id, doc_id))
+                return True
         try:
-            hr_flow_automation.on_screened(tenant, app_id, doc_id)
-        except Exception as error:
-            logging.getLogger(__name__).warning("FLOW automation needs review (%s)", type(error).__name__)
-            try:
-                with write(tenant) as c:
-                    hr_flow_automation._review(c, tenant, app_id, "automation_error")
-            except Exception:
-                pass
+            _store_final_failure(actor, position_id, app_id, doc, criteria_digest, attempts)
+        except Exception as final_error:  # pozisyon silinmiş vb.: işi bir sonraki taramaya bırak
+            logging.getLogger(__name__).warning("ATS screening final state deferred (%s)",
+                                                type(final_error).__name__)
+            return True
+    with write(tenant) as c:
+        c.execute("""DELETE FROM flow_screening_jobs
+            WHERE company_id=? AND application_id=? AND document_id=?""",
+            (tenant, app_id, doc_id))
+        c.execute("DELETE FROM flow_job_attempts WHERE kind='screening' AND job_id=?", (doc_id,))
+    # Issue #65: pozisyonda otomasyon açıksa aday bazında İK onayı istenmeden davet akışı başlar.
+    import hr_flow_automation
+    try:
+        (on_screened or hr_flow_automation.on_screened)(tenant, app_id, doc_id)
+    except Exception as error:
+        logging.getLogger(__name__).warning("FLOW automation needs review (%s)", type(error).__name__)
+        try:
+            with write(tenant) as c:
+                hr_flow_automation._review(c, tenant, app_id, "automation_error")
+        except Exception:
+            pass
     return True
+
+
+def reconcile(*, limit=20, days=30, now_value=None):
+    """Yarım kalan aday süreçlerini güvenli ve idempotent şekilde tamamlar.
+
+    1) Geçici teknik hatayla (eski sürümde kalıcı yazılmış) puansız kalan belgeler kuyruğa alınır.
+    2) Otomasyonu açık pozisyonda puanlanmış ama davet akışına hiç girmemiş (izin/davet/elle
+       ilerletme kaydı olmayan) adaylar on_screened ile akışa alınır.
+    Hiçbir kayıt silinmez; elle ilerletilmiş adaylara e-posta gönderilmez.
+    """
+    current = now_value or datetime.now(timezone.utc)
+    since = (current - timedelta(days=days)).isoformat()
+    queued, advanced = 0, 0
+    with closing(get_connection()) as db:
+        c = db.cursor()
+        c.execute("""SELECT s.company_id,s.application_id,s.document_id,s.position_id,s.cv_digest,
+                s.criteria_digest,s.details_json,a.position_id AS current_position
+            FROM flow_screening_results s
+            JOIN ats_applications a ON a.id=s.application_id AND a.company_id=s.company_id
+            JOIN ats_document_digests d ON d.document_id=s.document_id AND d.company_id=s.company_id
+            LEFT JOIN flow_screening_jobs q ON q.document_id=s.document_id
+            WHERE s.analysis_state='review_required' AND a.closure IS NULL AND q.document_id IS NULL
+                AND s.analyzed_at>=? ORDER BY s.analyzed_at LIMIT ?""", (since, limit * 5))
+        candidates = [dict(row) for row in c.fetchall()]
+        c.execute("""SELECT s.company_id,s.application_id,s.document_id
+            FROM flow_screening_results s
+            JOIN ats_applications a ON a.id=s.application_id AND a.company_id=s.company_id
+                AND a.position_id=s.position_id
+            JOIN flow_position_automation pa ON pa.company_id=a.company_id AND pa.position_id=a.position_id
+                AND pa.enabled=1
+            LEFT JOIN flow_interview_permissions p ON p.company_id=a.company_id AND p.application_id=a.id
+            LEFT JOIN flow_screening_jobs q ON q.document_id=s.document_id
+            WHERE s.analysis_state='analyzed' AND a.closure IS NULL AND p.id IS NULL
+                AND q.document_id IS NULL AND a.created_at>=?
+            ORDER BY s.analyzed_at LIMIT ?""", (since, limit))
+        unadvanced = [dict(row) for row in c.fetchall()]
+    for row in candidates:
+        if queued >= limit:
+            break
+        try:
+            details = json.loads(row["details_json"] or "{}")
+        except (ValueError, TypeError):
+            details = {}
+        if not needs_reanalysis(details):
+            continue
+        import hr_flow_automation
+        with write(row["company_id"]) as c:
+            # İK'nın elle ilerlettiği (izin/davet/mülakat/karar kaydı olan) adayın mevcut ATS kaydı
+            # değiştirilmez; yalnızca hiç ilerletilmemiş ve teknik hatayla kalmış adaylar onarılır.
+            if interview_permission(c, row["company_id"], row["application_id"]) or \
+                    hr_flow_automation.manually_progressed(c, row["company_id"], row["application_id"]):
+                continue
+            c.execute("""INSERT INTO flow_screening_jobs(document_id,company_id,application_id,available_at)
+                VALUES(?,?,?,?) ON CONFLICT(document_id) DO NOTHING""",
+                (row["document_id"], row["company_id"], row["application_id"], now()))
+            queued += c.rowcount
+    import hr_flow_automation
+    for row in unadvanced:
+        try:
+            if hr_flow_automation.on_screened(row["company_id"], row["application_id"], row["document_id"]) == "invited":
+                advanced += 1
+        except Exception as error:
+            logging.getLogger(__name__).warning("FLOW reconcile needs review (%s)", type(error).__name__)
+    return {"requeued": queued, "advanced": advanced}
 
 
 async def worker(cv_root, stop):
@@ -208,44 +382,107 @@ def screen_position(actor,position_id,cv_root,limit=20,offset=0):
         c=db.cursor()
         position,criteria,criteria_digest=_job_criteria(c,actor.company_id,position_id,actor)
     rows=ats.list_applications(actor,position_id=position_id,limit=20,offset=offset)
+    deadline=monotonic()+BATCH_BUDGET_SECONDS
     output=[]
     for applicant in rows["applications"]:
-        app_id=applicant["id"]
-        with closing(get_connection()) as db:
-            c=db.cursor()
-            c.execute("""SELECT d.id,d.filename,dg.digest FROM ats_documents d
-                LEFT JOIN ats_document_digests dg ON dg.company_id=d.company_id
-                 AND dg.application_id=d.application_id AND dg.document_id=d.id
-                WHERE d.company_id=? AND d.application_id=?
-                ORDER BY d.created_at DESC,d.id DESC LIMIT 1""",
-                (actor.company_id,app_id))
-            doc=c.fetchone()
-            doc=dict(doc) if doc else None
-            existing=_result_row(c,actor.company_id,app_id,doc["id"]) if doc else None
-            permission=interview_permission(c,actor.company_id,app_id)
-        record={"application_id":app_id,"candidate":applicant["name"],
-                "position":position,"source":applicant["source"],
-                "has_cv":bool(doc),"permission":permission,
-                "analysis_state":"cv_missing","match_score":None,
-                "coverage":None,"evidence":[],"note":"CV dosyası eklenmemiş."}
-        if not doc:
+        doc=None
+        try:
+            app_id=applicant["id"]
+            with closing(get_connection()) as db:
+                c=db.cursor()
+                c.execute("""SELECT d.id,d.filename,dg.digest FROM ats_documents d
+                    LEFT JOIN ats_document_digests dg ON dg.company_id=d.company_id
+                     AND dg.application_id=d.application_id AND dg.document_id=d.id
+                    WHERE d.company_id=? AND d.application_id=?
+                    ORDER BY d.created_at DESC,d.id DESC LIMIT 1""",
+                    (actor.company_id,app_id))
+                doc=c.fetchone()
+                doc=dict(doc) if doc else None
+                existing=_result_row(c,actor.company_id,app_id,doc["id"]) if doc else None
+                permission=interview_permission(c,actor.company_id,app_id)
+            record={"application_id":app_id,"candidate":applicant["name"],
+                    "position":position,"source":applicant["source"],
+                    "has_cv":bool(doc),"permission":permission,
+                    "analysis_state":"cv_missing","match_score":None,
+                    "coverage":None,"evidence":[],"note":"CV dosyası eklenmemiş."}
+            if not doc:
+                output.append(record)
+                continue
+            if not doc["digest"]:
+                record.update(analysis_state="document_unverified",
+                              note="Belge bütünlük kanıtı yok; manuel inceleyin.")
+                output.append(record)
+                continue
+            if not reusable(existing, position_id, doc["digest"], criteria_digest):
+                # Her aday bağımsız kuyruk işidir. Süre bütçesi içinde ve iş kiralanabiliyorsa
+                # (arka plan işçisi aynı belgeyi işlemiyorsa) burada analiz edilir; aksi halde
+                # kuyrukta kalır ve işçi otomatik tamamlar. Bir adayın hatası partiyi durdurmaz.
+                claimed = False
+                with write(actor.company_id) as c:
+                    ats.queue_screening(c, actor, app_id, doc["id"])
+                    if monotonic() < deadline:
+                        c.execute("""UPDATE flow_screening_jobs SET available_at=?
+                            WHERE document_id=? AND company_id=? AND available_at<=?""",
+                            (_later(LEASE), doc["id"], actor.company_id, now()))
+                        claimed = c.rowcount == 1
+                if not claimed:
+                    record.update(document_id=doc["id"], analysis_state="queued",
+                                  note="ATS değerlendirmesi sıraya alındı; birkaç dakika içinde otomatik tamamlanır. "
+                                       "Sonucu görmek için listeyi yenileyin.")
+                    output.append(record)
+                    continue
+                try:
+                    existing, data = _screen_document(
+                        actor, position_id, cv_root, app_id, doc, criteria, criteria_digest, existing, force=True)
+                except TransientScreeningError:
+                    with write(actor.company_id) as c:
+                        _attempt(c, actor.company_id, doc["id"], "batch_transient", app_id)
+                        c.execute("UPDATE flow_screening_jobs SET available_at=? WHERE document_id=?",
+                                  (_later(timedelta(minutes=1)), doc["id"]))
+                    raise
+                with write(actor.company_id) as c:
+                    c.execute("DELETE FROM flow_screening_jobs WHERE document_id=? AND company_id=?",
+                              (doc["id"], actor.company_id))
+                    c.execute("DELETE FROM flow_job_attempts WHERE kind='screening' AND job_id=?", (doc["id"],))
+            else:
+                existing, data = _screen_document(
+                    actor, position_id, cv_root, app_id, doc, criteria, criteria_digest, existing)
+            # Önceden puanlanmış ama otomatik akışa hiç girmemiş aday: idempotent geçiş
+            # (mevcut izin, davet veya elle ilerletilmiş süreç varsa hiçbir şey yapılmaz).
+            try:
+                import hr_flow_automation
+                hr_flow_automation.on_screened(actor.company_id, app_id, doc["id"])
+            except Exception as error:
+                logging.getLogger(__name__).warning("FLOW automation needs review (%s)", type(error).__name__)
+            record.update(document_id=doc["id"],
+                          analysis_state=existing["analysis_state"],
+                          match_score=data.get("match_score"),
+                          coverage=data.get("evidence_coverage"),
+                          evidence=[{"requirement":i.get("requirement"),"status":i.get("status")}
+                                    for i in data.get("requirements",[])][:15],
+                          note=data.get("reason") or "ATS karşılaştırması işlendi; nihai karar İK'ya aittir.")
             output.append(record)
-            continue
-        if not doc["digest"]:
-            record.update(analysis_state="document_unverified",
-                          note="Belge bütünlük kanıtı yok; manuel inceleyin.")
-            output.append(record)
-            continue
-        existing, data = _screen_document(
-            actor, position_id, cv_root, app_id, doc, criteria, criteria_digest, existing)
-        record.update(document_id=doc["id"],
-                      analysis_state=existing["analysis_state"],
-                      match_score=data.get("match_score"),
-                      coverage=data.get("evidence_coverage"),
-                      evidence=[{"requirement":i.get("requirement"),"status":i.get("status")}
-                                for i in data.get("requirements",[])][:15],
-                      note=data.get("reason") or "ATS karşılaştırması işlendi; nihai karar İK'ya aittir.")
-        output.append(record)
+        except HTTPException as error:
+            if error.status_code == 403:
+                raise
+            output.append({"application_id":applicant["id"],"candidate":applicant["name"],
+                           "position":position,"source":applicant["source"],"has_cv":True,
+                           "permission":None,"analysis_state":"error","match_score":None,
+                           "coverage":None,"evidence":[],
+                           "note":"Bu aday işlenemedi (" + str(error.detail)[:120] + "). Diğer adaylar etkilenmedi."})
+        except Exception as error:
+            logging.getLogger(__name__).warning("ATS batch candidate deferred (%s)", type(error).__name__)
+            try:
+                with write(actor.company_id) as c:
+                    if doc and doc.get("digest"):
+                        ats.queue_screening(c, actor, applicant["id"], doc["id"])
+            except Exception:
+                pass
+            output.append({"application_id":applicant["id"],"candidate":applicant["name"],
+                           "position":position,"source":applicant["source"],"has_cv":True,
+                           "permission":None,"analysis_state":"queued","match_score":None,
+                           "coverage":None,"evidence":[],
+                           "note":"Geçici bir hata nedeniyle değerlendirme sıraya alındı; otomatik yeniden denenecek."})
     return {"position":position,"total":rows["total"],"limit":20,"offset":offset,
             "candidates":output,
             "note":"Puan yalnızca kanıt bulunan kriterlerden hesaplanır. Kapsam düşükse yanıltıcı olabilir; otomatik ret uygulanmaz."}

@@ -92,6 +92,57 @@
                 el("h4", {text: "Genel İK Değerlendirme Özeti"}), findings(r.summary, none)),
             el("p", {class: "hdc-muted hdc-small", text: "AI raporu karar desteğidir; işe alım veya ret kararı vermez. Nihai karar yetkili İK personeline aittir."}));
     }
+    // Mülakat bağlantısını yenile: eski bağlantı geçersiz (silinmez), yeni bağlantı + isteğe bağlı yeni gün/saat.
+    const LINK_STATUS = {waiting: "Bekliyor", created: "Oluşturuldu", opened: "Aday açtı", started: "Mülakat başladı",
+        completed: "Tamamlandı", expired: "Süresi doldu", superseded: "Yenilendi (geçersiz)"};
+    function linkCard(d) {
+        const i = d.interview;
+        const card = el("section", {class: "hdc-card hdc-linkcard", "aria-labelledby": "hdc-link-title"},
+            el("h4", {id: "hdc-link-title", text: "Mülakat bağlantısı"}));
+        if (!i) { card.append(el("p", {class: "hdc-muted", text: "Bu aday için mülakat bağlantısı oluşturulmamış."})); return card; }
+        card.append(el("p", {}, "Durum: ", el("b", {text: LINK_STATUS[i.status] || i.status}),
+            " · Son geçerlilik: " + when(i.expires_at)));
+        const locked = ["started", "completed"].includes(i.status);
+        if (!d.can_manage_links || locked) {
+            card.append(el("p", {class: "hdc-muted", text: locked
+                ? "Başlamış veya tamamlanmış mülakat yenilenemez; kayıtlar korunur."
+                : "Bağlantıyı yalnızca İK yöneticisi yenileyebilir."}));
+            return card;
+        }
+        const when_ = el("input", {type: "datetime-local", id: "hdc-link-start", class: "hdc-input"});
+        const mail = el("input", {type: "checkbox", id: "hdc-link-mail", checked: ""});
+        const out = el("div", {role: "status", "aria-live": "polite"});
+        const btn = el("button", {type: "button", class: "hdc-btn hdc-approve", onclick: async () => {
+            if (!window.confirm("Mevcut mülakat bağlantısı geçersiz kılınacak ve yeni bağlantı oluşturulacak. Devam edilsin mi?")) return;
+            btn.disabled = true;
+            out.textContent = "Yeni bağlantı oluşturuluyor…";
+            try {
+                const r = await request("ats/applications/" + encodeURIComponent(d.application.id) + "/interview-link/refresh", {
+                    method: "POST", headers: {"Content-Type": "application/json"},
+                    body: JSON.stringify({expected_reference: i.reference, starts_at: when_.value || null, send_email: mail.checked})});
+                const url = el("input", {type: "text", readonly: "", value: r.interview_url, class: "hdc-input",
+                    "aria-label": "Yeni mülakat bağlantısı"});
+                const copy = el("button", {type: "button", class: "hdc-btn", onclick: async () => {
+                    try { await navigator.clipboard.writeText(r.interview_url); copy.textContent = "Kopyalandı"; }
+                    catch { url.select(); document.execCommand && document.execCommand("copy"); copy.textContent = "Kopyalandı"; }
+                }}, "Bağlantıyı kopyala");
+                const mailText = {provider_accepted: "Yeni bağlantı adayın kayıtlı e-posta adresine gönderildi.",
+                    not_requested: "E-posta gönderilmedi (isteğe bağlı seçilmedi).",
+                    failed: "E-posta gönderilemedi: " + (r.email.message || "")}[r.email.status] || r.email.status;
+                out.replaceChildren(el("p", {class: "hdc-ok", text: r.notice}),
+                    el("p", {text: (r.starts_at ? "Erişim başlangıcı: " + when(r.starts_at) + " · " : "") + "Son geçerlilik: " + when(r.expires_at)}),
+                    el("p", {text: mailText}), url, copy);
+            } catch (error) { out.textContent = error.message; btn.disabled = false; }
+        }}, "Mülakat Bağlantısını Yenile");
+        card.append(
+            el("label", {for: "hdc-link-start", text: "Yeni mülakat günü ve saati (isteğe bağlı, Türkiye saati)"}), when_,
+            el("p", {class: "hdc-muted", text: "Boş bırakılırsa mevcut randevu korunur; randevu yoksa bağlantı şimdiden itibaren 8 saat geçerlidir."}),
+            el("label", {class: "hdc-check"}, mail, " Yeni bağlantıyı adayın kayıtlı e-posta adresine gönder"),
+            btn, out,
+            el("p", {class: "hdc-muted", text: "Eski bağlantı geçersiz olur ama silinmez. ATS puanı, CV ve başvuru kayıtları değişmez."}));
+        return card;
+    }
+
     function table(head, rows) {
         if (!rows.length) return el("p", {class: "hdc-muted", text: "Kayıt yok."});
         return el("div", {class: "hdc-table-wrap"}, el("table", {class: "hdc-table"},
@@ -330,12 +381,12 @@
                         box.replaceChildren(list(evidence.steps.map(s => (s.title || s.code) + " · " + s.state + (s.detail ? " · " + s.detail : ""))));
                     } catch (error) { box.textContent = error.message; }
                 }}, "FLOW işlem kanıtlarını göster"), el("div"));
-                return [el("p", {class: "hdc-muted", text: "Her adım yalnızca kaynak kaydı varsa “Gerçekleşti” görünür. İK'nın girdiği takvim notu aday seçimi sayılmaz."}),
+                return [linkCard(d), el("p", {class: "hdc-muted", text: "Her adım yalnızca kaynak kaydı varsa “Gerçekleşti” görünür. İK'nın girdiği takvim notu aday seçimi sayılmaz."}),
                     steps, ...extra,
                     el("h4", {text: "ATS aşama geçişleri"}), table(["Önceki", "Sonraki", "Kapanış", "Kullanıcı", "Zaman"],
                         d.stage_events.map(s => [STAGES[s.previous] || s.previous, STAGES[s.next] || s.next, s.closure || "—", "#" + s.user_id, when(s.occurred_at)])),
                     el("h4", {text: "Görüşme takvimi"}), table(["Başlangıç", "Tür", "Durum", "Not"],
-                        d.schedules.map(s => [when(s.starts_at), {video: "Görüntülü", onsite: "Yüz yüze", phone: "Telefon"}[s.kind] || s.kind,
+                        d.schedules.map(s => [when(s.starts_at), {video: "Görüntülü", onsite: "Yüz yüze", phone: "Telefon", ai: "AI mülakatı"}[s.kind] || s.kind,
                             {planned: "Planlı", completed: "Tamamlandı", cancelled: "İptal"}[s.status] || s.status, s.notes || "—"]))];
             }
             if (id === "training") {

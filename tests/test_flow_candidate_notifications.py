@@ -29,7 +29,8 @@ def test_unknown_event_rejected():
 
 def test_no_final_decision_implied_by_screening_message():
     content = EVENTS['screening_completed'][1].lower()
-    assert 'ret kararı değildir' in content
+    # Onaylı metin (8c67fbd): 'işe alım veya ret kararı anlamına gelmez'
+    assert 'ret kararı' in content and ('değildir' in content or 'anlamına gelmez' in content)
 
 
 def test_due_after_seven_days_but_not_after_final_decision():

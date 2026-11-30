@@ -35,13 +35,14 @@ from pathlib import Path
 from uuid import uuid4
 from services.cv_service import extract_text
 from datetime import datetime, timedelta, timezone
+from zoneinfo import ZoneInfo
 from fastapi import FastAPI, File, HTTPException, UploadFile,Form
 from fastapi.middleware.cors import CORSMiddleware
 from fastapi.responses import FileResponse,RedirectResponse,JSONResponse,Response,HTMLResponse
 from database import initialize_database, get_connection
 from services.candidate_service import create_interview_identity
 from fastapi.staticfiles import StaticFiles
-from services.ai_service import generate_interview_question, generate_job_fit_analysis
+from services.ai_service import AIBusyError, generate_interview_question, generate_job_fit_analysis
 import os
 import json
 import secrets
@@ -191,6 +192,12 @@ app.include_router(candidate_experience.router)
 app.include_router(academy_audio.router)
 app.include_router(academy_assignments.router)
 app.include_router(academy_video.router)
+
+
+@app.exception_handler(AIBusyError)
+async def ai_busy_handler(request, error):
+    """Eşzamanlı AI çağrı sınırı doluysa açık 503 (mülakat durumu korunur; aday tekrar deneyebilir)."""
+    return JSONResponse(status_code=503, content={"detail": str(error)}, headers={"Retry-After": "30"})
 
 @app.middleware("http")
 async def route_control(request: Request, call_next):
@@ -1377,6 +1384,99 @@ def _dispatch_interview_email(token, actor, *, scheduled_at=None):
             "message":"Mülakat daveti kurumsal e-posta servisine teslim edildi."}
 
 
+class InterviewLinkRefresh(BaseModel):
+    # Karar Merkezi jetonu göstermez; ekrandaki bağlantının SHA-256 referansı ile eşzamanlılık kontrolü.
+    expected_reference: str = Field(min_length=32, max_length=32, pattern=r"^[0-9a-f]{32}$")
+    starts_at: str | None = Field(default=None, pattern=r"^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}$")
+    send_email: bool = True
+
+
+@app.post("/api/ik/ats/applications/{application_id}/interview-link/refresh", status_code=201)
+def refresh_interview_link(application_id: str, body: InterviewLinkRefresh,
+                           actor: portal_access.Actor = Depends(require_combined)):
+    """Mülakat bağlantısını yeniler: eski bağlantı geçersiz ('superseded') olur ama SİLİNMEZ;
+    yeni ve tahmin edilemez bir bağlantı üretilir; isteğe bağlı yeni gün/saat (AI mülakatı,
+    8 saatlik pencere) belirlenir ve bağlantı adayın kayıtlı e-postasına mevcut servisle gönderilir.
+    ATS puanı, CV, başvuru ve önceki mülakat kayıtları değişmez. Başlamış veya tamamlanmış
+    mülakat yenilenemez (yanlışlıkla sıfırlama koruması)."""
+    require_manager(actor)
+    zone = ZoneInfo("Europe/Istanbul")
+    start = None
+    if body.starts_at:
+        try:
+            start = datetime.strptime(body.starts_at, "%Y-%m-%dT%H:%M").replace(tzinfo=zone)
+        except ValueError:
+            raise HTTPException(422, "Geçerli bir gün ve saat girin.") from None
+        now_local = datetime.now(timezone.utc)
+        if start < now_local - timedelta(minutes=5) or start > now_local + timedelta(days=60):
+            raise HTTPException(422, "Mülakat saati şimdiden itibaren en fazla 60 gün içinde olmalıdır.")
+    with recruitment.write(actor.company_id) as cursor:
+        ats.application(cursor, actor, application_id)
+        cursor.execute("""SELECT token,status,cv_text FROM interview_links
+            WHERE company_id=? AND application_id=? ORDER BY created_at DESC LIMIT 1""",
+            (actor.company_id, application_id))
+        old = cursor.fetchone()
+        if old is None:
+            raise HTTPException(404, "Bu aday için yenilenecek mülakat bağlantısı yok.")
+        if hr_flow_decisions.subject_ref(old["token"]) != body.expected_reference:
+            raise HTTPException(409, "Mülakat bağlantısı başka bir işlemle değişti. Ekranı yenileyin.")
+        cursor.execute("""SELECT 1 FROM interview_links WHERE company_id=? AND application_id=?
+            AND status IN ('started','completed') LIMIT 1""", (actor.company_id, application_id))
+        if old["status"] in ("started", "completed") or cursor.fetchone():
+            raise HTTPException(409, "Başlamış veya tamamlanmış mülakat yenilenemez; mülakat kayıtları korunur.")
+        cursor.execute("""SELECT f.schedule_id,s.starts_at FROM flow_scheduled_interviews f
+            JOIN ats_schedules s ON s.id=f.schedule_id AND s.company_id=f.company_id
+            WHERE f.company_id=? AND f.token=? AND s.status='planned'""", (actor.company_id, old["token"]))
+        mapped = cursor.fetchone()
+        cursor.execute("SELECT document_id FROM ats_interview_cv_sources WHERE company_id=? AND token=?",
+                       (actor.company_id, old["token"]))
+        source = cursor.fetchone()
+        # 1) Eski bağlantı geçersiz (kayıt korunur, kota iadesi için 'superseded').
+        cursor.execute("""UPDATE interview_links SET status='superseded' WHERE token=? AND company_id=?
+            AND status IN ('waiting','created','opened','expired')""", (old["token"], actor.company_id))
+        if cursor.rowcount != 1:
+            raise HTTPException(409, "Mülakat bağlantısı durumu değişti. Ekranı yenileyin.")
+        # 2) Yeni gün/saat (AI mülakatı: görüşmeci takvimini meşgul etmez; aynı aday için çakışma engellenir).
+        schedule_id = mapped["schedule_id"] if mapped else None
+        if start is not None:
+            if schedule_id:
+                cursor.execute("""UPDATE ats_schedules SET status='cancelled',revision=revision+1
+                    WHERE company_id=? AND id=? AND status='planned'""", (actor.company_id, schedule_id))
+            schedule_id = ats_workflow.save_schedule(actor, application_id, ats_workflow.Schedule(
+                interviewer_id=actor.user_id, starts_at=start.isoformat(),
+                ends_at=(start + timedelta(minutes=30)).isoformat(), kind="ai",
+                notes="Mülakat bağlantısı İK tarafından yenilenirken belirlendi (aday teyidi değil)."),
+                active_cursor=cursor)["id"]
+            cursor.execute("""UPDATE flow_booking_jobs SET schedule_id=?,updated_at=?
+                WHERE company_id=? AND application_id=?""", (schedule_id, ats.now(), actor.company_id, application_id))
+        # 3) Yeni güvenli bağlantı (mevcut oluşturma akışı; CV metni ve kaynağı korunur).
+        created = save_interview_link({"cv_text": old["cv_text"] or ""}, actor, application_id,
+                                      cv_document_id=source["document_id"] if source else None,
+                                      active_cursor=cursor)
+        token = created["interview_id"]
+        if schedule_id:
+            cursor.execute("SELECT starts_at FROM ats_schedules WHERE company_id=? AND id=?",
+                           (actor.company_id, schedule_id))
+            window_start = datetime.fromisoformat(cursor.fetchone()["starts_at"])
+            created["expires_at"] = (window_start + timedelta(hours=8)).isoformat()
+            cursor.execute("UPDATE interview_links SET expires_at=? WHERE token=?", (created["expires_at"], token))
+            cursor.execute("INSERT INTO flow_scheduled_interviews VALUES(?,?,?)",
+                           (token, actor.company_id, schedule_id))
+            created["starts_at"] = window_start.isoformat()
+        recruitment.record(cursor, actor, "interview_link_refreshed", application_id)
+    email = {"status": "not_requested"}
+    if body.send_email:
+        try:
+            result = _dispatch_interview_email(token, actor)
+            email = {"status": "provider_accepted", "message": result.get("message")}
+        except HTTPException as error:
+            email = {"status": "failed", "message": str(error.detail)}
+    return {"interview_id": token, "interview_url": created["interview_url"],
+            "starts_at": created.get("starts_at"), "expires_at": created["expires_at"],
+            "previous_token_status": "superseded", "email": email,
+            "notice": "Eski bağlantı geçersiz kılındı; kayıtları silinmedi. Yeni bağlantıyı yalnızca adayla paylaşın."}
+
+
 @app.post("/api/ik/ats/applications/{application_id}/ai-interview", status_code=201)
 def create_linked_ai_interview(application_id: str, fields: LinkedInterview,
                                actor: portal_access.Actor = Depends(require_combined)):
@@ -1447,6 +1547,13 @@ def flow_decide_interview_permission(request_id: str,body: FlowPermissionDecisio
                                      actor: portal_access.Actor = Depends(require_ats_manager)):
     return hr_flow_screening.decide_permission(actor,request_id,body.decision,
                                               on_approved=hr_flow_booking.enqueue)
+
+
+@app.post("/api/ik/flow/applications/{application_id}/booking/retry")
+def flow_retry_booking(application_id: str, actor: portal_access.Actor = Depends(require_ats_manager)):
+    """Başarısız uygunluk/davet işini İK yöneticisinin açık kararıyla yeniden kuyruğa alır.
+    Sağlayıcının kabul ettiği e-posta veya mevcut mülakat bağlantısı varsa reddedilir (mükerrer koruma)."""
+    return hr_flow_booking.retry_failed(actor, application_id)
 
 
 def start_booked_flow(actor, application_id, document_id):
@@ -2083,6 +2190,8 @@ def get_interview_link(token: str, company_id: int | None = Depends(portal_acces
         elif template and language == "en" and question_count == 1:
             sales_round = "english_demo"
         status = interview["status"]
+        if status == "superseded":
+            raise HTTPException(status_code=410, detail="Bu mülakat bağlantısı İK tarafından yenilendi. Lütfen e-postanıza gönderilen en güncel bağlantıyı kullanın.")
         pending = status in ("waiting", "created", "opened")
         window = portal_interviews.availability(cursor, interview, company_id) if pending else None
         expired = status == "expired" or (pending and
@@ -2142,6 +2251,8 @@ def mark_interview_opened(token: str, company_id: int | None = Depends(portal_ac
             raise HTTPException(status_code=404, detail="Mülakat bağlantısı bulunamadı.")
         interview = dict(row)
         status = interview["status"]
+        if status == "superseded":
+            raise HTTPException(status_code=410, detail="Bu mülakat bağlantısı İK tarafından yenilendi. Lütfen e-postanıza gönderilen en güncel bağlantıyı kullanın.")
         pending = status in ("waiting", "created", "opened")
         window = portal_interviews.availability(cursor, interview, company_id) if pending else None
         if status == "expired" or (pending and
@@ -2176,6 +2287,8 @@ def start_interview(token: str, company_id: int | None = Depends(portal_access.c
             raise HTTPException(status_code=404, detail="Mülakat bağlantısı bulunamadı.")
         interview = dict(row)
         status = interview["status"]
+        if status == "superseded":
+            raise HTTPException(status_code=410, detail="Bu mülakat bağlantısı İK tarafından yenilendi. Lütfen e-postanıza gönderilen en güncel bağlantıyı kullanın.")
         if status == "completed":
             raise HTTPException(status_code=409, detail="Bu mülakat zaten tamamlandı.")
         if status == "expired":

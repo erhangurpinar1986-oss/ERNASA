@@ -209,3 +209,9 @@
 .hdc-legacy{font-size:12.5px;background:#f1f5f9;border-radius:8px;padding:6px 10px;margin:0;color:#334155}
 .hdc-fullreport summary{cursor:pointer;font-weight:bold;color:var(--hdc-navy)}
 @media (max-width:820px){.hdc-report-cards{grid-template-columns:1fr}}
+
+/* Mülakat bağlantısını yenile kartı (Süreç Geçmişi sekmesi) */
+.hdc-linkcard{display:grid;gap:6px;margin-bottom:10px}
+.hdc-linkcard .hdc-input{width:100%;box-sizing:border-box;min-height:36px;border:1px solid #9aa9bb;border-radius:8px;padding:4px 8px;font:inherit}
+.hdc-linkcard .hdc-ok{color:var(--hdc-ok);font-weight:bold;margin:0}
+.hdc-linkcard label{font-weight:600;font-size:13px}

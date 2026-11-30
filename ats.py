@@ -1,5 +1,6 @@
 import io
 import logging
+import os
 from base64 import b64decode, b64encode
 from binascii import Error as Base64Error
 import json
@@ -598,11 +599,18 @@ def get_document(root, actor, app_id, document_id):
         if len(payload) != result['size_bytes'] or sha256(payload).hexdigest() != result['blob_digest']:
             raise HTTPException(503,'CV arşivi bütünlük kontrolünden geçemedi; destek ekibine başvurun.')
         path.parent.mkdir(parents=True,exist_ok=True)
+        # Atomik geri yükleme: eşzamanlı bir okuyucu (toplu ATS, önizleme, indirme) hiçbir zaman
+        # yarım yazılmış dosya görmez. Önce benzersiz geçici dosya tamamen yazılır, sonra
+        # os.replace ile tek adımda yerine konur. Aynı içerik olduğu için yarış zararsızdır.
+        temporary = path.with_name(f".{path.name}.{os.getpid()}.{uuid4().hex}.part")
         try:
-            with path.open('xb') as output:
+            with temporary.open('xb') as output:
                 output.write(payload)
-        except FileExistsError:
-            pass  # Another authenticated request restored the same document.
+                output.flush()
+                os.fsync(output.fileno())
+            os.replace(temporary, path)
+        finally:
+            temporary.unlink(missing_ok=True)
     else:
         # Opportunistically back up legacy files while they are still accessible.
         if not result['content_base64']:
