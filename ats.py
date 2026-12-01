@@ -153,6 +153,11 @@ def record_application(cursor, tenant, position_id, details, creator, source, ta
     email = details.email.strip().lower()
     if (email or not allow_missing_email) and not re.fullmatch(r'[^\s@]+@[^\s@]+\.[^\s@]+',email):
         raise HTTPException(400,'Geçerli bir e-posta girin.')
+    if email:
+        from services import invite_email  # yerel: eksik alan adı (ör. "hotmail.c") başvuru anında yakalanır
+        problem = invite_email.recipient_problem(email)
+        if problem:
+            raise HTTPException(400, problem.replace('Adayın e-posta adresi geçersiz.', 'Geçerli bir e-posta girin.'))
     person = None
     conflict = False
     if email:

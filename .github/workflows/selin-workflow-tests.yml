@@ -25,6 +25,9 @@ on:
       - 'frontend/hr_decision_center.js'
       - 'tests/test_hr_flow_*.py'
       - 'tests/test_sql_percent_guard.py'
+      - 'ats_candidate_contact.py'
+      - 'ats_schema.py'
+      - 'tests/test_candidate_contact_*.py'
       - '.github/workflows/selin-workflow-tests.yml'
   workflow_dispatch:
 jobs:
@@ -57,6 +60,7 @@ jobs:
           python -m pytest -q tests/test_sql_percent_guard.py tests/test_hr_flow_batch_reliability.py
           tests/test_hr_flow_automation.py tests/test_hr_flow_decision_center.py tests/test_hr_flow_report.py
           tests/test_flow_candidate_notifications.py tests/test_interview_link_refresh_browser.py
+          tests/test_candidate_contact_edit.py tests/test_candidate_contact_edit_browser.py
       - run: node --check frontend/ats_suite.js
       - run: node --check frontend/saas_portal.js
       - run: node --check frontend/hr_decision_center.js

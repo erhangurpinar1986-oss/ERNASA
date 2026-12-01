@@ -30,6 +30,7 @@ CHILDREN = (
     ("flow_candidate_requests","application_id","application"),
     ("flow_automation_reviews","application_id","application"),
     ("flow_job_attempts","application_id","application"),
+    ("flow_delivery_errors","application_id","application"),
     ("ats_evaluations","application_id","application"),
     ("ats_notes","application_id","application"),
     ("ats_notices","application_id","application"),
@@ -40,6 +41,7 @@ CHILDREN = (
     ("ats_upload_jobs","application_id","application"),
     ("ats_documents","application_id","application"),
     ("ats_candidate_email_conflicts","candidate_id","candidate"),
+    ("ats_candidate_contact_changes","candidate_id","candidate"),
     ("ats_applications","id","application"),
     ("ats_candidates","id","candidate"),
 )

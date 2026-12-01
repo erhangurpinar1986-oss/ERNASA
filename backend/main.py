@@ -10,6 +10,8 @@ import ernasa_training
 import candidate_experience
 import ats
 import ats_candidate_delete
+import ats_candidate_contact
+import flow_delivery_log
 import ats_cv_import
 import ik_cv_invites
 from services import invite_email
@@ -51,7 +53,7 @@ import hashlib
 from fastapi import Depends
 from fastapi.security import HTTPBasic, HTTPBasicCredentials
 from fastapi import Request, Query
-from pydantic import BaseModel, Field, SecretStr, ValidationError
+from pydantic import BaseModel, ConfigDict, Field, SecretStr, ValidationError
 from fastapi.responses import StreamingResponse
 from reportlab.platypus import Spacer
 import recruitment_pdf
@@ -1371,6 +1373,9 @@ def _dispatch_interview_email(token, actor, *, scheduled_at=None):
         with recruitment.write(actor.company_id) as cursor:
             cursor.execute("""UPDATE ik_invitation_email_sends SET status='failed'
                 WHERE token=? AND status='pending'""", (token,))
+            if actor.company_id is not None and candidate.get("application_id"):
+                flow_delivery_log.record(cursor, actor.company_id, candidate["application_id"], "invitation",
+                                         error, recipient=candidate.get("email"))
         raise HTTPException(502, str(error)) from error
 
     with recruitment.write(actor.company_id) as cursor:
@@ -1380,6 +1385,8 @@ def _dispatch_interview_email(token, actor, *, scheduled_at=None):
             (datetime.now(timezone.utc).isoformat(),provider_id,token))
         if actor.company_id is not None:
             recruitment.record(cursor, actor, "interview_invitation_email_sent", token)
+        if actor.company_id is not None and candidate.get("application_id"):
+            flow_delivery_log.resolve(cursor, actor.company_id, candidate["application_id"], "invitation")
     return {"success":True, "already_sent":False,
             "message":"Mülakat daveti kurumsal e-posta servisine teslim edildi."}
 
@@ -1428,6 +1435,9 @@ def refresh_interview_link(application_id: str, body: InterviewLinkRefresh,
             JOIN ats_schedules s ON s.id=f.schedule_id AND s.company_id=f.company_id
             WHERE f.company_id=? AND f.token=? AND s.status='planned'""", (actor.company_id, old["token"]))
         mapped = cursor.fetchone()
+        if start is None and mapped and (datetime.fromisoformat(mapped["starts_at"]) + timedelta(hours=8)
+                                         <= datetime.now(timezone.utc)):
+            raise HTTPException(409, "Mevcut randevunun 8 saatlik mülakat süresi geçmiş; yeni gün ve saat seçin.")
         cursor.execute("SELECT document_id FROM ats_interview_cv_sources WHERE company_id=? AND token=?",
                        (actor.company_id, old["token"]))
         source = cursor.fetchone()
@@ -1475,6 +1485,71 @@ def refresh_interview_link(application_id: str, body: InterviewLinkRefresh,
             "starts_at": created.get("starts_at"), "expires_at": created["expires_at"],
             "previous_token_status": "superseded", "email": email,
             "notice": "Eski bağlantı geçersiz kılındı; kayıtları silinmedi. Yeni bağlantıyı yalnızca adayla paylaşın."}
+
+
+class CandidateContactUpdate(ats_candidate_contact.CandidateContact):
+    resend_starts_at: str | None = Field(default=None, pattern=r"^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}$")
+
+
+class InvitationResend(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+    starts_at: str | None = Field(default=None, pattern=r"^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}$")
+    send_email: bool = True
+
+
+def _resend_invitation(actor, application_id, starts_at=None, send_email=True):
+    """Adayın güncel e-posta adresine davet bağlantısını tekrar gönderir; eski bağlantı geçersiz olur.
+    Mülakat bağlantısı varsa yenilenir (başlamış/tamamlanmış mülakat korunur); yoksa ve aday henüz
+    gün/saat seçmediyse uygunluk (gün/saat seçimi) bağlantısı yeni belirteçle gönderilir."""
+    if "ai" not in actor.products:
+        raise HTTPException(403, "Mülakat bağlantısı için AI mülakat aboneliği gerekiyor.")
+    with closing(get_connection()) as connection:
+        cursor = connection.cursor()
+        ats.application(cursor, actor, application_id)
+        cursor.execute("""SELECT token FROM interview_links WHERE company_id=? AND application_id=?
+            ORDER BY created_at DESC LIMIT 1""", (actor.company_id, application_id))
+        latest = cursor.fetchone()
+    if latest:
+        result = refresh_interview_link(application_id, InterviewLinkRefresh(
+            expected_reference=hr_flow_decisions.subject_ref(latest["token"]), starts_at=starts_at,
+            send_email=send_email), actor)
+        return {"kind": "interview", "url": result["interview_url"], "expires_at": result["expires_at"],
+                "starts_at": result.get("starts_at"), "email": result["email"], "notice": result["notice"]}
+    if starts_at:
+        raise HTTPException(409, "Aday henüz mülakat saatini seçmedi; gün/saat seçimi bağlantısı gönderilir. "
+                                 "Saat alanını boş bırakın.")
+    return hr_flow_booking.resend_availability(actor, application_id, send_email=send_email)
+
+
+@app.put("/api/ik/ats/applications/{application_id}/candidate-contact")
+def update_candidate_contact(application_id: str, body: CandidateContactUpdate,
+                             actor: portal_access.Actor = Depends(require_ats_manager)):
+    """Aday Bilgilerini Düzenle: aynı aday kaydı güncellenir (yeni kayıt oluşmaz); CV, ATS ve
+    mülakat geçmişi korunur. İstenirse sonrasında davet bağlantısı yeni adrese tekrar gönderilir."""
+    result = ats_candidate_contact.update_contact(actor, application_id, body)
+    if body.resend_invitation:
+        try:
+            resend = _resend_invitation(actor, application_id, body.resend_starts_at)
+            resend["status"] = "done"
+        except HTTPException as error:
+            resend = {"status": "not_sent", "message": str(error.detail)}
+        if resend.get("status") == "done":
+            if result.get("change_id"):
+                ats_candidate_contact.mark_resend(actor, result["change_id"], resend)
+            else:
+                ats_candidate_contact.record_standalone_resend(actor, application_id, resend)
+        result["resend"] = resend
+    result.pop("change_id", None)
+    return result
+
+
+@app.post("/api/ik/ats/applications/{application_id}/invitation/resend")
+def resend_candidate_invitation(application_id: str, body: InvitationResend,
+                                actor: portal_access.Actor = Depends(require_ats_manager)):
+    """Mülakat Bağlantısını Tekrar Gönder (bilgi değişikliği olmadan)."""
+    result = _resend_invitation(actor, application_id, body.starts_at, body.send_email)
+    ats_candidate_contact.record_standalone_resend(actor, application_id, result)
+    return result
 
 
 @app.post("/api/ik/ats/applications/{application_id}/ai-interview", status_code=201)

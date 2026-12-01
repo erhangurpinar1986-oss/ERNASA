@@ -64,6 +64,7 @@ STATE_LABELS = {
     "permission_pending": "Mülakat izni yönetici onayı bekliyor",
     "permission_declined": "Mülakat izni verilmedi",
     "availability_pending": "Uygunluk e-postası hazırlanıyor",
+    "availability_failed": "Uygunluk e-postası gönderilemedi",
     "availability_sent": "Adaydan saat seçmesi bekleniyor",
     "appointment_selected": "Aday görüşme saatini seçti",
     "interview_invited": "Mülakat bağlantısı oluşturuldu",
@@ -290,6 +291,8 @@ def derive_state(app, screening, permission, booking, appointment, outbox, inter
         return "appointment_selected"
     if booking and booking.get("status") in ("waiting", "booked", "dispatching"):
         return "availability_sent"
+    if booking and booking.get("status") == "failed" and not booking.get("schedule_id"):
+        return "availability_failed"
     if permission:
         if permission["status"] == "pending":
             return "permission_pending"
@@ -308,7 +311,7 @@ def _collect(cursor, actor, app_rows):
     interviews = _latest_interviews(cursor, tenant, ids)
     permissions = _by_application(cursor, """SELECT application_id,status,requested_at,decided_at,decided_by,decision_note
         FROM flow_interview_permissions WHERE company_id=? AND application_id IN ({ids})""", tenant, ids)
-    bookings = _by_application(cursor, """SELECT application_id,status,expires_at,updated_at,error_code
+    bookings = _by_application(cursor, """SELECT application_id,status,expires_at,updated_at,error_code,schedule_id
         FROM flow_booking_jobs WHERE company_id=? AND application_id IN ({ids})""", tenant, ids)
     appointments = _by_application(cursor, """SELECT application_id,proposed_at,confirmed_at,confirmed_by,
         confirmed_on FROM flow_candidate_appointment WHERE company_id=? AND application_id IN ({ids})""", tenant, ids)
@@ -391,10 +394,30 @@ def list_center(actor, limit=300):
             "ats_coverage": screening["coverage"] if screening else None,
             "interview_score": report_score(interview.get("job_fit_analysis")) if interview else None,
             "changed_at": app["changed_at"],
+            "delivery_failed": bool((bookings.get(app_id) or {}).get("status") == "failed"
+                                    or (outbox.get(app_id) or {}).get("status") == "failed"),
         })
     return {"candidates": items, "counts": counts,
             "states": [{"code": key, "label": label} for key, label in STATE_LABELS.items()],
             "can_decide": actor.role in MANAGERS}
+
+
+def _delivery_view(app, booking, availability, errors):
+    """Başarısız e-posta gönderimleri: açık hata kayıtları + (eski kayıtlar için) mevcut durumdan türetilen neden."""
+    from services import invite_email
+    open_errors = [e for e in errors if not e.get("resolved_at")]
+    failed = bool((booking or {}).get("status") == "failed" or (availability or {}).get("status") == "failed")
+    problem = invite_email.recipient_problem(app.get("email") or "") if app.get("email") else (
+        "Adayın doğrulanmış e-posta adresi yok.")
+    if failed and not any(e["kind"] == "availability" for e in open_errors):
+        open_errors.insert(0, {"kind": "availability", "label": "Gün/saat seçimi (uygunluk) e-postası",
+                               "recipient": app.get("email"), "http_status": None, "provider_code": None,
+                               "message": (problem or "Gönderim başarısız (" + str((booking or {}).get("error_code") or "bilinmiyor")
+                                           + "). Ayrıntılı sağlayıcı yanıtı bu sürümden önce kaydedilmiyordu."),
+                               "created_at": (booking or availability or {}).get("updated_at"), "resolved_at": None})
+    return {"failed": bool(open_errors or (problem and (booking or availability))), "errors": open_errors, "history": errors,
+            "recipient_problem": problem,
+            "availability_status": (availability or {}).get("status")}
 
 
 def _step(code, title, state, detail, at=None, source=None):
@@ -582,7 +605,18 @@ def detail(actor, app_id):
         cursor.execute("""SELECT kind,message,status,created_at FROM flow_candidate_requests WHERE company_id=?
             AND application_id=? ORDER BY created_at""", (tenant, app_id))
         requests = [dict(r) for r in cursor.fetchall()]
+        import ats_candidate_contact  # döngüsel içe aktarmayı önlemek için yerel
+        contact_history = ats_candidate_contact.history(cursor, tenant, app["candidate_id"])
+        import flow_delivery_log
+        delivery_errors = flow_delivery_log.for_application(cursor, tenant, app_id)
+    delivery = _delivery_view(app, booking, availability, delivery_errors)
     schedules = ats_workflow.list_schedules(actor, app_id)
+    if interview and interview["status"] not in ("started", "completed"):
+        resend_kind = "interview"
+    elif not interview and booking and booking.get("status") in ("waiting", "failed") and not booking.get("schedule_id"):
+        resend_kind = "availability"
+    else:
+        resend_kind = None
     latest = decisions[-1] if decisions else None
     state = derive_state(app, screening, permission, booking, appointment, availability, interview, events, latest)
     report_text = interview.get("job_fit_analysis") if interview else None
@@ -590,7 +624,8 @@ def detail(actor, app_id):
     can_decide = actor.role in MANAGERS and state in DECIDABLE_STATES
     return {
         "application": {key: app.get(key) for key in ("id", "name", "email", "phone", "position", "position_id",
-                                                       "stage", "closure", "revision", "created_at", "changed_at", "source")},
+                                                       "stage", "closure", "revision", "created_at", "changed_at", "source",
+                                                       "identity_conflict_email")},
         "state": state, "state_label": STATE_LABELS[state],
         "closure_label": CLOSURE_LABELS.get(app["closure"]),
         "scores": {
@@ -622,6 +657,10 @@ def detail(actor, app_id):
         "case_id": case["id"] if case else None,
         "can_decide": can_decide,
         "can_manage_links": actor.role in MANAGERS,
+        "can_edit_contact": actor.role in MANAGERS,
+        "invitation_resend": resend_kind,
+        "contact_history": contact_history,
+        "delivery": delivery,
         "decision_help": None if can_decide else (
             "Karar yalnızca firma yöneticisi tarafından verilir." if actor.role not in MANAGERS else
             "Karar için tamamlanmış mülakat ve AI raporu gerekir (şu an: " + STATE_LABELS[state] + ")."),

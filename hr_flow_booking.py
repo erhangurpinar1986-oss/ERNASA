@@ -13,6 +13,7 @@ import ats
 import ats_workflow
 import control_integration as control
 import hr_flow_contacts
+import flow_delivery_log
 import recruitment
 from database import get_connection
 from services import invite_email
@@ -181,6 +182,100 @@ def retry_failed(actor, application_id):
     return {"status": target}
 
 
+RESEND_COOLDOWN = timedelta(minutes=2)
+
+
+def resend_availability(actor, application_id, send_availability=invite_email.send_availability, *, send_email=True):
+    """Adaya gün/saat seçim (uygunluk) bağlantısını YENİ bir bağlantıyla tekrar gönderir.
+
+    Eski bağlantı hemen geçersiz olur (yalnız yeni belirtecin özeti saklanır). Yalnızca aday henüz
+    saat seçmemişse ('waiting') ya da ilk gönderim başarısız olmuşsa kullanılabilir; saat seçilmiş
+    veya mülakat bağlantısı oluşmuşsa mükerrer süreç başlatılmaz. Alıcı her zaman aday kaydındaki
+    güncel adrestir."""
+    if actor.role not in recruitment.MANAGERS:
+        raise HTTPException(403, "Yeniden gönderimi yalnızca İK yöneticisi başlatabilir.")
+    token = secrets.token_urlsafe(32)
+    digest = sha256(token.encode()).hexdigest()
+    expires = (datetime.now(timezone.utc) + timedelta(days=7)).isoformat()
+    with recruitment.write(actor.company_id) as cursor:
+        app = ats.application(cursor, actor, application_id)
+        cursor.execute("SELECT * FROM flow_booking_jobs WHERE company_id=? AND application_id=?",
+                       (actor.company_id, application_id))
+        job = cursor.fetchone()
+        if not job:
+            raise HTTPException(409, "Bu aday için gün/saat seçimi süreci başlatılmamış.")
+        if job["status"] not in ("waiting", "failed") or job["schedule_id"]:
+            raise HTTPException(409, "Aday görüşme saatini seçmiş veya davet işlemi sürüyor; "
+                                     "uygunluk bağlantısı yeniden gönderilmez.")
+        cursor.execute("SELECT 1 FROM interview_links WHERE company_id=? AND application_id=? LIMIT 1",
+                       (actor.company_id, application_id))
+        if cursor.fetchone():
+            raise HTTPException(409, "Bu adayın mülakat bağlantısı var; mülakat bağlantısını yenileyin.")
+        if app["identity_conflict_email"] or not app["email"]:
+            raise HTTPException(409, "Önce adayın e-posta adresini doğrulayın.")
+        if send_email:
+            problem = invite_email.recipient_problem(app["email"])
+            if problem:
+                raise HTTPException(422, problem + " Önce “Aday Bilgilerini Düzenle” ile adresi düzeltin.")
+        cursor.execute("""SELECT status,updated_at FROM flow_contact_outbox WHERE company_id=? AND application_id=?
+            AND purpose='availability_request'""", (actor.company_id, application_id))
+        outbox = cursor.fetchone()
+        if job["status"] == "waiting" and outbox and outbox["status"] == "provider_accepted":
+            try:
+                recent = datetime.now(timezone.utc) - datetime.fromisoformat(outbox["updated_at"]) < RESEND_COOLDOWN
+            except (TypeError, ValueError):
+                recent = False
+            if recent:  # aradan sonra adres değiştiyse yeni adrese gönderim mükerrer sayılmaz
+                cursor.execute("""SELECT 1 FROM ats_candidate_contact_changes WHERE company_id=? AND candidate_id=?
+                    AND created_at>? AND changes_json LIKE ? LIMIT 1""",
+                    (actor.company_id, app["candidate_id"], outbox["updated_at"], '%"email"%'))
+                recent = cursor.fetchone() is None
+            if recent:  # çift tıklama / eşzamanlı istek: mükerrer e-posta engellenir
+                raise HTTPException(409, "Uygunluk e-postası az önce gönderildi. Mükerrer gönderim yapılmadı.")
+        hr_flow_contacts.require_fresh_approval(cursor, actor.company_id, application_id, job["document_id"])
+        cursor.execute("""UPDATE flow_booking_jobs SET token_hash=?,expires_at=?,status='sending',
+            error_code=NULL,updated_at=? WHERE company_id=? AND application_id=? AND status=?""",
+            (digest, expires, ats.now(), actor.company_id, application_id, job["status"]))
+        if cursor.rowcount != 1:
+            raise HTTPException(409, "Davet durumu değişti. Ekranı yenileyin.")
+        cursor.execute("""UPDATE flow_contact_outbox SET status='prepared',updated_at=?
+            WHERE company_id=? AND application_id=? AND purpose='availability_request'""",
+            (ats.now(), actor.company_id, application_id))
+        cursor.execute("DELETE FROM flow_job_attempts WHERE kind='booking' AND job_id=?", (application_id,))
+        recruitment.record(cursor, actor, "flow_availability_resent", application_id)
+    url = job["origin"].rstrip("/") + "/mulakat-uygunluk/" + token
+    failure = None
+    if not send_email:  # İK bağlantıyı kopyalayıp adaya kendisi iletecek; e-posta gönderilmez
+        provider_id, outbox_status = None, "cancelled"
+        email = {"status": "not_requested"}
+    else:
+        try:
+            provider_id = send_availability(app, url, idempotency_key="ernasa-availability-resend-" + digest[:24])
+            email = {"status": "provider_accepted"}
+            outbox_status = "provider_accepted"
+        except Exception as error:  # bağlantı geçerli kalır; İK kopyalayıp iletebilir
+            logging.getLogger(__name__).warning("FLOW availability resend failed (%s; HTTP %s; %s)", type(error).__name__,
+                                                getattr(error, "status", None) or "-",
+                                                getattr(error, "provider_code", "") or "-")
+            provider_id, outbox_status, failure = None, "failed", error
+            email = {"status": "failed", "message": flow_delivery_log.describe(error)}
+    with recruitment.write(actor.company_id) as cursor:
+        if failure is not None:
+            flow_delivery_log.record(cursor, actor.company_id, application_id, "availability", failure,
+                                     recipient=app["email"])
+        elif send_email:
+            flow_delivery_log.resolve(cursor, actor.company_id, application_id, "availability")
+        cursor.execute("""UPDATE flow_contact_outbox SET status=?,provider_message_id=?,updated_at=?
+            WHERE company_id=? AND application_id=? AND purpose='availability_request'""",
+            (outbox_status, provider_id, ats.now(), actor.company_id, application_id))
+        cursor.execute("""UPDATE flow_booking_jobs SET status='waiting',updated_at=?
+            WHERE company_id=? AND application_id=? AND status='sending' AND token_hash=?""",
+            (ats.now(), actor.company_id, application_id, digest))
+    return {"kind": "availability", "url": url, "expires_at": expires, "email": email,
+            "notice": "Önceki gün/saat seçim bağlantısı geçersiz kılındı. Yeni bağlantı 7 gün geçerlidir."
+                      + ("" if send_email else " E-posta gönderilmedi; bağlantıyı kopyalayıp adaya iletin.")}
+
+
 def process_one(create_case, send_availability=invite_email.send_availability):
     with closing(get_connection()) as db:
         cursor = db.cursor()
@@ -198,6 +293,7 @@ def process_one(create_case, send_availability=invite_email.send_availability):
             (claim,ats.now(),tenant,app_id,job["status"]))
         if cursor.rowcount != 1:
             return False
+    app = None
     try:
         actor = _actor(job)
         if sending:
@@ -218,6 +314,7 @@ def process_one(create_case, send_availability=invite_email.send_availability):
                     AND purpose='availability_request'""", (provider_id,ats.now(),tenant,app_id))
                 cursor.execute("""UPDATE flow_booking_jobs SET status='waiting',updated_at=?
                     WHERE company_id=? AND application_id=?""", (ats.now(),tenant,app_id))
+                flow_delivery_log.resolve(cursor, tenant, app_id, "availability")
         else:
             case = create_case(actor, app_id, job["document_id"])
             if case["status"] != "interview_invited":
@@ -245,8 +342,12 @@ def process_one(create_case, send_availability=invite_email.send_availability):
                         (job["status"], "retry:" + error_code, later, tenant, app_id, claim))
                     logging.getLogger(__name__).warning("FLOW booking retry scheduled (%s, %s)", error_code, attempts)
                     return True
-        logging.getLogger(__name__).warning("FLOW booking requires review (%s)",error_code)
+        logging.getLogger(__name__).warning("FLOW booking requires review (%s; HTTP %s; %s)", error_code,
+                                            getattr(error, "status", None) or "-", getattr(error, "provider_code", "") or "-")
         with recruitment.write(tenant) as cursor:
+            if sending:
+                flow_delivery_log.record(cursor, tenant, app_id, "availability", error,
+                                         recipient=app.get("email") if app else None)
             cursor.execute("""UPDATE flow_booking_jobs SET status='failed',error_code=?,updated_at=?
                 WHERE company_id=? AND application_id=?""", (error_code,ats.now(),tenant,app_id))
             if sending:

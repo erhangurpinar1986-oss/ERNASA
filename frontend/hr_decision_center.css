@@ -215,3 +215,10 @@
 .hdc-linkcard .hdc-input{width:100%;box-sizing:border-box;min-height:36px;border:1px solid #9aa9bb;border-radius:8px;padding:4px 8px;font:inherit}
 .hdc-linkcard .hdc-ok{color:var(--hdc-ok);font-weight:bold;margin:0}
 .hdc-linkcard label{font-weight:600;font-size:13px}
+
+/* Aday Bilgilerini Düzenle */
+.hdc .hdc-edit-contact { margin: 6px 0 4px; font-size: .9rem; }
+.hdc .hdc-delivery { border-left: 4px solid #c0392b; background: #fff6f5; margin: 8px 0; }
+.hdc .hdc-delivery h4 { color: #9b2c22; margin: 0 0 6px; }
+.hdc .hdc-delivery .hdc-actions { display: flex; flex-wrap: wrap; gap: 8px; margin-top: 8px; }
+.hdc .hdc-row-alert { display: block; margin-top: 4px; }
