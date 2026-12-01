@@ -220,7 +220,24 @@ FLOW_RELIABILITY_DDL = (
     """CREATE INDEX IF NOT EXISTS flow_job_attempts_application
         ON flow_job_attempts(company_id, application_id)""",
 )
-DDL = DDL + FLOW_AUTOMATION_DDL + FLOW_RELIABILITY_DDL
+# Aday iletişim bilgisi değişiklik geçmişi (yalnız ekleme; mevcut tablolara dokunmaz).
+CANDIDATE_CONTACT_DDL = (
+    """CREATE TABLE IF NOT EXISTS ats_candidate_contact_changes (
+        id TEXT PRIMARY KEY, company_id BIGINT NOT NULL, candidate_id TEXT NOT NULL,
+        application_id TEXT NOT NULL, user_id BIGINT NOT NULL, changes_json TEXT NOT NULL,
+        resend TEXT, created_at TEXT NOT NULL)""",
+    """CREATE INDEX IF NOT EXISTS ats_candidate_contact_changes_application
+        ON ats_candidate_contact_changes(company_id, application_id, created_at)""",
+    # Başarısız e-posta gönderimleri ve gerçek sağlayıcı nedeni (panelde gösterilir; yalnız ekleme).
+    """CREATE TABLE IF NOT EXISTS flow_delivery_errors (
+        id TEXT PRIMARY KEY, company_id BIGINT NOT NULL, application_id TEXT NOT NULL,
+        kind TEXT NOT NULL CHECK(kind IN ('availability','notice','invitation')),
+        ref TEXT, recipient TEXT, http_status INTEGER, provider_code TEXT, message TEXT NOT NULL,
+        created_at TEXT NOT NULL, resolved_at TEXT)""",
+    """CREATE INDEX IF NOT EXISTS flow_delivery_errors_application
+        ON flow_delivery_errors(company_id, application_id, created_at)""",
+)
+DDL = DDL + FLOW_AUTOMATION_DDL + FLOW_RELIABILITY_DDL + CANDIDATE_CONTACT_DDL
 
 
 def initialize(cursor):

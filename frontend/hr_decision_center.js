@@ -20,11 +20,11 @@
     const STAGES = {new: "Yeni Başvuru", screening: "Ön Eleme", shortlist: "Kısa Liste", interview: "Görüşme",
         evaluation: "Değerlendirme", offer: "Teklif", hired: "İşe Alındı"};
     const STATE_TONE = {awaiting_hr: "warn", approved: "ok", hired: "ok", rejected: "fail", closed: "muted",
-        second_interview: "info", training_assigned: "teal"};
+        second_interview: "info", training_assigned: "teal", availability_failed: "fail"};
     const AGGREGATE = [["", "Tümü"], ["awaiting_hr", "Karar bekliyor"], ["active", "Süreçte"],
         ["second_interview", "İkinci görüşme"], ["training_assigned", "Eğitimde"], ["approved", "Onaylandı"],
         ["rejected", "Reddedildi"]];
-    const ACTIVE = ["application", "ats_done", "permission_pending", "availability_pending", "availability_sent",
+    const ACTIVE = ["application", "ats_done", "permission_pending", "availability_pending", "availability_failed", "availability_sent",
         "appointment_selected", "interview_invited", "interview_opened", "interview_in_progress", "report_pending"];
 
     function el(tag, attrs = {}, ...children) {
@@ -223,6 +223,7 @@
                 }},
                 el("span", {class: "hdc-row-top"}, el("span", {class: "hdc-row-name", text: item.name}),
                     pill(item.state_label, STATE_TONE[item.state])),
+                item.delivery_failed ? el("span", {class: "hdc-row-alert"}, pill("E-posta gönderilemedi", "fail")) : null,
                 el("span", {class: "hdc-row-meta"}, el("span", {text: item.position}),
                     el("span", {text: "ATS " + score(item.ats_score) + " · Mülakat " + score(item.interview_score)}))))));
         }
@@ -385,6 +386,11 @@
                     steps, ...extra,
                     el("h4", {text: "ATS aşama geçişleri"}), table(["Önceki", "Sonraki", "Kapanış", "Kullanıcı", "Zaman"],
                         d.stage_events.map(s => [STAGES[s.previous] || s.previous, STAGES[s.next] || s.next, s.closure || "—", "#" + s.user_id, when(s.occurred_at)])),
+                    el("h4", {text: "Aday bilgisi değişiklikleri"}), table(["Zaman", "Kullanıcı", "Değişiklik", "Tekrar gönderim"],
+                        (d.contact_history || []).slice().reverse().map(h => [when(h.created_at), "#" + h.user_id,
+                            h.changes.length ? h.changes.map(c => c.label + ": " + (c.old || "—") + " → " + (c.new || "—")).join(" · ") : "Bilgi değişmedi",
+                            h.resend ? ({interview: "Mülakat bağlantısı", availability: "Gün/saat seçim bağlantısı"}[h.resend.kind] || h.resend.kind) +
+                                " · " + ({provider_accepted: "e-posta gönderildi", failed: "e-posta gönderilemedi"}[h.resend.email] || "e-posta yok") : "—"])),
                     el("h4", {text: "Görüşme takvimi"}), table(["Başlangıç", "Tür", "Durum", "Not"],
                         d.schedules.map(s => [when(s.starts_at), {video: "Görüntülü", onsite: "Yüz yüze", phone: "Telefon", ai: "AI mülakatı"}[s.kind] || s.kind,
                             {planned: "Planlı", completed: "Tamamlandı", cancelled: "İptal"}[s.status] || s.status, s.notes || "—"]))];
@@ -494,17 +500,30 @@
             });
             const flash = state.flash ? el("p", {class: "hdc-flash", role: "status", text: state.flash}) : null;
             state.flash = null;
+            const sent = state.sentLink;
+            state.sentLink = null;
+            const sentBox = sent ? el("section", {class: "hdc-card hdc-linkcard", "aria-label": "Yeni davet bağlantısı"},
+                el("p", {text: sent.title}),
+                el("input", {type: "text", readonly: "", value: sent.url, class: "hdc-input", "aria-label": sent.title}),
+                el("button", {type: "button", class: "hdc-btn", onclick: async e => {
+                    const b = e.currentTarget;
+                    try { await navigator.clipboard.writeText(sent.url); }
+                    catch { b.previousElementSibling.select(); document.execCommand && document.execCommand("copy"); }
+                    b.textContent = "Kopyalandı";
+                }}, "Bağlantıyı kopyala")) : null;
             center.replaceChildren(
                 el("header", {class: "hdc-cand"},
                     el("div", {class: "hdc-cand-id"},
                         el("h3", {tabindex: "-1", text: a.name}),
                         el("p", {class: "hdc-muted", text: a.position + " · " + (a.email || "e-posta yok") + (a.phone ? " · " + a.phone : "")}),
+                        d.can_edit_contact ? el("button", {type: "button", class: "hdc-btn hdc-edit-contact", onclick: openContactEdit},
+                            "Aday Bilgilerini Düzenle") : null,
                         el("p", {}, pill(d.state_label, STATE_TONE[d.state]), " ",
                             el("span", {class: "hdc-muted", text: "ATS aşaması: " + (STAGES[a.stage] || a.stage) + (d.closure_label ? " · " + d.closure_label : "")}))),
                     el("div", {class: "hdc-scores"},
                         el("div", {class: "hdc-score"}, el("small", {text: "ATS uygunluk"}), el("b", {text: score(d.scores.ats)})),
                         el("div", {class: "hdc-score"}, el("small", {text: "AI mülakat"}), el("b", {text: score(d.scores.interview)})))),
-                ...[el("p", {class: "hdc-note", text: d.scores.note}), flash, tabs, panels].filter(Boolean));
+                ...[el("p", {class: "hdc-note", text: d.scores.note}), flash, sentBox, deliveryCard(d), tabs, panels].filter(Boolean));
         }
 
         function activate(id, focus = false) {
@@ -574,6 +593,93 @@
         }
         const label = (text, control, hint) => el("label", {class: "hdc-field"}, el("span", {text}), control,
             hint ? el("small", {class: "hdc-muted", text: hint}) : null);
+
+        // Başarısız e-posta gönderimleri: gerçek neden + Tekrar Gönder + e-postasız bağlantı kopyalama.
+        function deliveryCard(d) {
+            const dl = d.delivery;
+            if (!dl || !dl.failed) return null;
+            const a = d.application;
+            const out = el("div", {role: "status", "aria-live": "polite"});
+            const resend = async (sendEmail, button) => {
+                button.disabled = true;
+                out.textContent = sendEmail ? "Gönderiliyor…" : "Bağlantı oluşturuluyor…";
+                try {
+                    const r = await post("ats/applications/" + encodeURIComponent(a.id) + "/invitation/resend", {send_email: sendEmail});
+                    state.sentLink = {url: r.url, title: r.kind === "interview" ? "Yeni mülakat bağlantısı" : "Yeni gün/saat seçim bağlantısı"};
+                    state.flash = r.notice + " " + ({provider_accepted: "E-posta " + (a.email || "") + " adresine gönderildi.",
+                        not_requested: "E-posta gönderilmedi; bağlantıyı kopyalayıp adaya iletin.",
+                        failed: "E-posta yine gönderilemedi: " + ((r.email && r.email.message) || "")}[r.email && r.email.status] || "");
+                    await load(true);
+                } catch (error) { out.textContent = error.message; button.disabled = false; }
+            };
+            const canResend = d.can_edit_contact && d.invitation_resend;
+            const send = el("button", {type: "button", class: "hdc-btn hdc-approve", disabled: canResend && !dl.recipient_problem ? null : "",
+                onclick: e => resend(true, e.currentTarget)}, "Tekrar Gönder");
+            const manual = el("button", {type: "button", class: "hdc-btn", disabled: canResend ? null : "",
+                onclick: e => { if (window.confirm("Önceki bağlantı geçersiz kılınacak ve e-posta gönderilmeden yeni bir bağlantı oluşturulacak. Devam edilsin mi?")) resend(false, e.currentTarget); }},
+                "Bağlantıyı oluştur ve kopyala (e-postasız)");
+            return el("section", {class: "hdc-card hdc-delivery", role: "alert", "aria-label": "E-posta gönderim hatası"},
+                el("h4", {text: "E-posta gönderilemedi"}),
+                el("ul", {class: "hdc-bullets"}, dl.errors.map(e => el("li", {},
+                    el("b", {text: e.label}), " · " + (e.recipient || a.email || "adres yok") + (e.created_at ? " · " + when(e.created_at) : ""),
+                    el("br"), el("span", {text: "Neden: " + e.message + (e.http_status ? " (HTTP " + e.http_status + (e.provider_code ? ", " + e.provider_code : "") + ")" : "")})))),
+                dl.recipient_problem ? el("p", {class: "hdc-error", text: "Kayıtlı adres: " + dl.recipient_problem + " Önce “Aday Bilgilerini Düzenle” ile düzeltin."}) : null,
+                d.can_edit_contact ? el("div", {class: "hdc-actions"}, send, manual,
+                    el("button", {type: "button", class: "hdc-btn", onclick: openContactEdit}, "Aday Bilgilerini Düzenle")) :
+                    el("p", {class: "hdc-muted", text: "Yeniden gönderimi yalnızca İK yöneticisi yapabilir."}),
+                !d.invitation_resend && d.can_edit_contact ? el("p", {class: "hdc-muted", text: "Bu aday için yeniden gönderilebilecek açık bir davet yok."}) : null,
+                out);
+        }
+
+        // Aday Bilgilerini Düzenle: aynı aday kaydı güncellenir; CV, ATS ve mülakat geçmişi korunur.
+        function openContactEdit() {
+            const d = state.detail, a = d.application;
+            const shown = (a.email || a.identity_conflict_email || "");
+            const name = el("input", {type: "text", name: "name", required: true, maxlength: "160", value: a.name || "", autocomplete: "off"});
+            const email = el("input", {type: "email", name: "email", required: true, maxlength: "254", value: shown, autocomplete: "off"});
+            const phone = el("input", {type: "tel", name: "phone", maxlength: "40", value: a.phone || "", autocomplete: "off"});
+            const kind = d.invitation_resend;
+            const resend = el("input", {type: "checkbox", name: "resend_invitation", disabled: kind ? null : ""});
+            const start = el("input", {type: "datetime-local", name: "resend_starts_at"});
+            email.addEventListener("input", () => {
+                if (kind && email.value.trim().toLowerCase() !== shown.toLowerCase()) resend.checked = true;
+            });
+            const resendText = {interview: "Mülakat Bağlantısını Tekrar Gönder (eski bağlantı geçersiz olur)",
+                availability: "Gün/Saat Seçim Bağlantısını Tekrar Gönder (aday henüz saat seçmedi; eski bağlantı geçersiz olur)"}[kind]
+                || "Mülakat Bağlantısını Tekrar Gönder";
+            dialog("Aday Bilgilerini Düzenle", el("div", {},
+                a.identity_conflict_email ? el("p", {class: "hdc-error", text: "Bu adayın e-postası başka bir kayıtla çakışıyor; doğru adresi girerek doğrulayın."}) : null,
+                label("Ad soyad", name), label("E-posta adresi", email, "Aynı firmada başka bir adayda kullanılan adres kabul edilmez."),
+                label("Telefon", phone),
+                el("fieldset", {class: "hdc-fieldset"}, el("legend", {text: "Davet bağlantısı"}),
+                    el("label", {class: "hdc-check"}, resend, " " + resendText),
+                    kind === "interview" ? label("Yeni mülakat günü ve saati (isteğe bağlı, Türkiye saati)", start,
+                        "Boş bırakılırsa mevcut randevu korunur.") : null,
+                    el("p", {class: "hdc-muted", text: kind ? "Bağlantı adayın güncel e-posta adresine gönderilir; yeni bağlantıyı kopyalayabilirsiniz."
+                        : "Bu aday için yeniden gönderilebilecek açık bir davet yok (mülakat başlamış/tamamlanmış ya da süreç başlamamış)."})),
+                el("p", {class: "hdc-muted", text: "Yeni aday kaydı oluşturulmaz. CV, ATS sonuçları, mülakat geçmişi ve kararlar korunur; değişiklik işlem geçmişine kaydedilir."})),
+                "Kaydet", "hdc-approve", async f => {
+                    const r = await request("ats/applications/" + encodeURIComponent(a.id) + "/candidate-contact", {
+                        method: "PUT", headers: {"Content-Type": "application/json"},
+                        body: JSON.stringify({name: f.get("name"), email: f.get("email"), phone: f.get("phone") || "",
+                            expected_email: shown, resend_invitation: resend.checked,
+                            resend_starts_at: resend.checked && f.get("resend_starts_at") ? f.get("resend_starts_at") : null})});
+                    const parts = [r.changed ? "Aday bilgileri güncellendi." : "Bilgilerde değişiklik yok."];
+                    if (r.pending && (r.pending.notices_requeued || r.pending.interview_links_updated))
+                        parts.push("Bekleyen gönderimler yeni bilgilerle güncellendi.");
+                    if (r.resend) {
+                        if (r.resend.status === "done") {
+                            parts.push(r.resend.notice || "");
+                            parts.push(r.resend.email && r.resend.email.status === "provider_accepted"
+                                ? "Yeni bağlantı " + r.application.email + " adresine gönderildi."
+                                : "E-posta gönderilemedi: " + ((r.resend.email && r.resend.email.message) || "") + " Bağlantıyı kopyalayıp iletebilirsiniz.");
+                            state.sentLink = {url: r.resend.url, title: r.resend.kind === "interview" ? "Yeni mülakat bağlantısı" : "Yeni gün/saat seçim bağlantısı"};
+                        } else parts.push("Bağlantı gönderilmedi: " + r.resend.message);
+                    }
+                    state.flash = parts.filter(Boolean).join(" ");
+                    await load(true);
+                });
+        }
 
         async function openDecision(kind) {
             const d = state.detail;

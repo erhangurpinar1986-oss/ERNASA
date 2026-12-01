@@ -581,29 +581,43 @@ def process_notice(send=None):
             cursor.execute("UPDATE flow_candidate_notices SET status='cancelled',updated_at=? WHERE id=?",
                            (stamp(), row["id"]))
             return True
+        recipient = None
         try:
             recipient, subject, body = compose(cursor, row)
             recipient = invite_email.validate_recipient(recipient or "")
-        except (LookupError, ValueError):
+        except (LookupError, ValueError) as error:
             cursor.execute("""UPDATE flow_candidate_notices SET status='failed',error_code='invalid_recipient',
                 updated_at=? WHERE id=?""", (stamp(), row["id"]))
+            import flow_delivery_log
+            flow_delivery_log.record(cursor, tenant, row["application_id"], "notice",
+                                     error if isinstance(error, ValueError) else ValueError("Başvuru kaydı bulunamadı."),
+                                     recipient=recipient, ref=row["id"])
             return True
     try:
         provider_id = send(recipient, subject, body, idempotency_key="ernasa-notice-" + row["id"][:48])
     except Exception as error:  # sağlayıcı hatası: kontrollü yeniden deneme
         attempts = row["attempts"] + 1
-        status = "retry" if attempts < 4 else "failed"
-        LOG.warning("FLOW candidate notice deferred (%s)", type(error).__name__)
+        # Sağlayıcı alıcıyı kesin olarak reddettiyse (ör. Brevo 400 invalid_parameter) tekrar denemek
+        # sonucu değiştirmez: doğrudan başarısız sayılır, İK adresi düzeltince yeniden kuyruğa alınır.
+        status = "retry" if attempts < 4 and not getattr(error, "recipient_rejected", False) else "failed"
+        LOG.warning("FLOW candidate notice deferred (%s; HTTP %s; %s)", type(error).__name__,
+                    getattr(error, "status", None) or "-", getattr(error, "provider_code", "") or "-")
         with write(tenant) as cursor:
             cursor.execute("""UPDATE flow_candidate_notices SET status=?,attempts=?,next_attempt_at=?,
                 error_code=?,updated_at=? WHERE id=?""",
                 (status, attempts, stamp(now_utc() + timedelta(minutes=2 ** attempts)),
                  type(error).__name__[:60], stamp(), row["id"]))
+            if status == "failed":
+                import flow_delivery_log
+                flow_delivery_log.record(cursor, tenant, row["application_id"], "notice", error,
+                                         recipient=recipient, ref=row["id"])
         return True
     with write(tenant) as cursor:
         cursor.execute("""UPDATE flow_candidate_notices SET status='provider_accepted',attempts=attempts+1,
             provider_message_id=?,error_code=NULL,updated_at=? WHERE id=?""",
             (str(provider_id)[:200], stamp(), row["id"]))
+        import flow_delivery_log
+        flow_delivery_log.resolve(cursor, tenant, row["application_id"], "notice")
     return True
 
 
@@ -709,7 +723,8 @@ async def worker(stop):
 # ---------------------------------------------------------------- aday takip ve talepler
 CANDIDATE_LABELS = {
     "application": "Başvurunuz alındı", "ats_done": "Başvurunuz ön incelemeden geçti",
-    "availability_pending": "Mülakat daveti hazırlanıyor", "availability_sent": "Mülakat saati seçmeniz bekleniyor",
+    "availability_pending": "Mülakat daveti hazırlanıyor", "availability_failed": "Mülakat daveti hazırlanıyor",
+    "availability_sent": "Mülakat saati seçmeniz bekleniyor",
     "appointment_selected": "Mülakat randevunuz kaydedildi", "invited": "Mülakat bağlantınız gönderildi",
     "interview_opened": "Mülakat bağlantınız açıldı", "interview_started": "Mülakatınız devam ediyor",
     "report_pending": "Mülakatınız tamamlandı, değerlendirme hazırlanıyor",

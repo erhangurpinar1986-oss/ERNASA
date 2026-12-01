@@ -23,9 +23,12 @@ class EmailDeliveryError(RuntimeError):
     durumlardır (429 sınırı, 5xx, bağlantı kurulamadı). Zaman aşımı/belirsiz sonuç
     retryable=False kalır: ileti gitmiş olabilir, otomatik tekrar mükerrer e-posta riski taşır."""
 
-    def __init__(self, message="", *, retryable=False):
+    def __init__(self, message="", *, retryable=False, status=None, provider_code="", recipient_rejected=False):
         super().__init__(message)
         self.retryable = retryable
+        self.status = status
+        self.provider_code = provider_code
+        self.recipient_rejected = recipient_rejected
 
 
 def _retryable_status(status):
@@ -106,13 +109,33 @@ def configured_sender():
     return key, sender
 
 
-def validate_recipient(value):
-    if not isinstance(value, str) or len(value) > 254 or any(c in value for c in "\r\n"):
-        raise ValueError("Adayın e-posta adresi geçersiz.")
+# Alan adı: harf/rakam/tire etiketleri ve en az 2 harfli (veya xn-- IDN) uzantı. "hotmail.c" gibi
+# eksik yazılmış adresler sağlayıcıya gönderilmeden yakalanır (Brevo bunları HTTP 400 ile reddeder).
+RECIPIENT_PATTERN = re.compile(
+    r"[^\s@\"(),:;<>\[\]\\]{1,64}@(?:[A-Za-z0-9](?:[A-Za-z0-9-]{0,61}[A-Za-z0-9])?\.)+"
+    r"(?:[A-Za-z]{2,24}|xn--[A-Za-z0-9-]{2,59})")
+
+
+def recipient_problem(value):
+    """Adres geçerliyse None, değilse İK'ya gösterilecek açıklama döndürür."""
+    if not isinstance(value, str) or not value.strip():
+        return "Adayın e-posta adresi kayıtlı değil."
+    if len(value) > 254 or any(c in value for c in "\r\n"):
+        return "Adayın e-posta adresi geçersiz."
     display, address = parseaddr(value.strip())
-    if display or address != value.strip() or not re.fullmatch(r"[^\s@]+@[^\s@]+\.[^\s@]+", address):
-        raise ValueError("Adayın e-posta adresi geçersiz.")
-    return address
+    if display or address != value.strip() or not RECIPIENT_PATTERN.fullmatch(address) or ".." in address:
+        domain = address.rpartition("@")[2]
+        if "@" in address and "." in domain and len(domain.rsplit(".", 1)[1]) < 2:
+            return f"E-posta adresinin alan adı eksik görünüyor ({domain}). Örn. “.com” eksik olabilir."
+        return "Adayın e-posta adresi geçersiz."
+    return None
+
+
+def validate_recipient(value):
+    problem = recipient_problem(value)
+    if problem:
+        raise ValueError(problem)
+    return value.strip()
 
 
 def invitation_message(candidate, url):
@@ -146,6 +169,25 @@ def invitation_message(candidate, url):
     return recipient, subject, body
 
 
+_EMAILISH = re.compile(r"[^\s@'\"<>]+@[^\s@'\"<>]+")
+
+
+def _brevo_error_body(exc):
+    """Brevo {code, message} yanıtını güvenli biçimde okur: kod beyaz listeli biçimde, mesaj adreslerden
+    arındırılmış ve kısaltılmış. Hiçbir koşulda istisna yükseltmez."""
+    try:
+        data = json.loads(exc.read(2048) or b"{}")
+    except Exception:
+        return "", ""
+    if not isinstance(data, dict):
+        return "", ""
+    code = str(data.get("code") or "")
+    code = code if re.fullmatch(r"[a-z_]{1,40}", code) else ""
+    message = _EMAILISH.sub("[adres]", str(data.get("message") or ""))
+    message = re.sub(r"[\r\n\t]+", " ", message)[:160]
+    return code, message
+
+
 def _send_brevo(*, api_key, sender, recipient, subject, text, html=None):
     """Send one explicitly approved invitation via HTTPS; no retries or fallbacks.
 
@@ -176,11 +218,18 @@ def _send_brevo(*, api_key, sender, recipient, subject, text, html=None):
         with urlopen(request, timeout=15) as response:
             result = json.loads(response.read(8192))
     except HTTPError as exc:
-        # Do not read/log provider bodies: they can contain addresses or tokens,
-        # and reading itself can raise an OSError.
+        # Brevo hata gövdesinden yalnızca makine kodu ve adreslerden arındırılmış kısa açıklama alınır;
+        # gövde log'a yazılmaz. Okuma hatası gönderim sonucunu değiştirmez.
         status = int(getattr(exc, "code", 0) or 0)
+        # Gövde yalnızca istek hatalarında (400/422) okunur: alıcı reddinin gerçek kodu buradadır.
+        # Yetki (401/403), sınır (429) ve sunucu (5xx) yanıtlarının gövdesi hiç okunmaz.
+        code, detail = _brevo_error_body(exc) if status in (400, 422) else ("", "")
+        recipient_rejected = status in (400, 422) and (
+            code in ("invalid_parameter", "missing_parameter") and "email" in detail.lower())
         if status in (401, 403):
             meaning = "API anahtarı veya gönderim yetkisi reddedildi. Brevo hesabını ve doğrulanmış göndericiyi kontrol edin."
+        elif recipient_rejected:
+            meaning = "Alıcı e-posta adresi Brevo tarafından geçersiz bulundu. Adayın e-posta adresini düzeltin."
         elif status in (400, 404, 422):
             meaning = "E-posta isteği veya gönderici reddedildi. Brevo gönderici ayarlarını kontrol edin."
         elif status == 429:
@@ -189,7 +238,10 @@ def _send_brevo(*, api_key, sender, recipient, subject, text, html=None):
             meaning = "Brevo servisinde geçici hata var."
         else:
             meaning = "E-posta sağlayıcısı isteği reddetti."
-        raise EmailDeliveryError(f"Brevo HTTP {status}: {meaning}", retryable=_retryable_status(status)) from None
+        label = f"Brevo HTTP {status}" + (f" ({code})" if code else "")
+        raise EmailDeliveryError(f"{label}: {meaning}" + (f" Sağlayıcı yanıtı: {detail}" if detail else ""),
+                                 retryable=_retryable_status(status), status=status, provider_code=code,
+                                 recipient_rejected=recipient_rejected) from None
     except (URLError, TimeoutError, OSError, ValueError, UnicodeError, TypeError) as exc:
         if isinstance(exc, URLError) and _connection_never_opened(exc):
             raise EmailDeliveryError("Brevo servisine bağlanılamadı.", retryable=True) from None

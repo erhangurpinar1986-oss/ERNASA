@@ -94,7 +94,8 @@ class BrevoInvitationTests(unittest.TestCase):
                             idempotency_key="offline")
                 self.assertNotIn("secret-recipient", str(ctx.exception))
                 self.assertNotIn("api-secret", str(ctx.exception))
-                self.assertEqual(error.fp.tell(), 0)
+                if status not in (400, 422):  # istek hatalarında kod için gövde okunur ama sızdırılmaz
+                    self.assertEqual(error.fp.tell(), 0)
 
     def test_ambiguous_network_error_never_falls_back_to_resend(self):
         with mock.patch.object(invite_email, "urlopen",
