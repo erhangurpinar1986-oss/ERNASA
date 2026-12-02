@@ -1,0 +1,45 @@
+# ERNASA Akademi V9 · Eğitim Sonuçlandırma ve Raporlama — Canlıya Geçiş Planı
+
+Bu sürüm **kurucu onayı olmadan canlıya alınmaz.** Render `ERNASA` servisinde otomatik dağıtım kapalıdır.
+
+## 1. Değişikliğin veritabanı etkisi
+- Yalnızca **ek** tablolar: `ernasa_training_answer_attempts`, `ernasa_training_activity_events`,
+  `ernasa_training_media_meta`, `ernasa_training_results`, `ernasa_training_reviews`.
+- `ernasa_training_v9_activity` tablosuna yalnızca **ek** sütunlar: `active_seconds` (varsayılan 0), `heartbeat_at`.
+- Mevcut aday, CV, ATS, mülakat ve eğitim satırları değiştirilmez/silinmez. DDL uygulama açılışında
+  idempotent olarak çalışır (`academy_results.initialize_schema()`); aynı DDL `migrations/academy_v9/001_training_results.up.sql`.
+- Ses ve video kayıtları mevcut kalıcı depolamada (PostgreSQL `ernasa_training_audio` / `ernasa_training_video`)
+  kalır; Render geçici diskine yazılmaz. Toplam eğitim kaydı kotası `ERNASA_TRAINING_MEDIA_QUOTA_MB` (varsayılan 350 MB;
+  veritabanı diski 1 GB, şu an ~30 MB kullanımda). Mevcut 30 günlük otomatik saklama süresi aynen geçerlidir.
+
+## 2. Dağıtım öncesi yedek (zorunlu)
+1. Render panelinde `ernasa-db` → **Recovery / Backups** bölümünden manuel yedeğin (veya en son günlük yedeğin) zamanını not edin.
+2. Ek olarak mantıksal yedek (kurucunun yetkili bilgisayarından, bağlantı dizesi Render panelindeki *External Database URL*):
+   ```bash
+   pg_dump --format=custom --no-owner --file=ernasa_db_pre_academy_results_$(date +%Y%m%d_%H%M).dump "$EXTERNAL_DATABASE_URL"
+   pg_restore --list ernasa_db_pre_academy_results_*.dump | head   # yedeğin okunabildiğini doğrulayın
+   ```
+3. Yedek dosyasını şirket içi güvenli depoya kopyalayın; yedekler silinmez/üzerine yazılmaz.
+
+## 3. Dağıtım
+1. PR'ı `main` dalına birleştirin (force push yok).
+2. Render → `ERNASA` → **Manual Deploy → Deploy latest commit**.
+3. Doğrulama (salt okunur):
+   - Log'larda `Academy evaluation worker unavailable` veya şema hatası olmamalı.
+   - `SELECT count(*) FROM ernasa_training_results;` → 0 (yeni tablo oluştu).
+   - Mevcut aktif V9 eğitim bağlantısı açılabilmeli; İK → Eğitim Takip ekranında "Eğitim Sonuç Raporu" bağlantısı görünmeli.
+   - Rapor ekranında eski kayıt için "geçmiş veri mevcut değil" uyarısı görünmeli (sahte veri yok).
+
+## 4. Geri dönüş
+- **Uygulama geri dönüşü (önerilen, veri kaybı yok):** Render → `ERNASA` → Deploys → bir önceki canlı dağıtım → **Rollback**.
+  Eski kod yeni tabloları kullanmaz; ek sütunlar eski sorguları etkilemez. Yeni tablolardaki kayıtlar korunur.
+- **Şema geri dönüşü (yalnız kurucu kararıyla):** önce yeni bir yedek alın, sonra
+  `migrations/academy_v9/001_training_results.down.sql`. Bu adım yeni deneme/rapor kayıtlarını **siler**.
+- **Tam geri yükleme (son çare):** 2. adımdaki yedekten `pg_restore` veya Render nokta-zamanlı geri yükleme.
+
+## 5. Yapılandırma (isteğe bağlı ortam değişkenleri)
+| Değişken | Varsayılan | Açıklama |
+|---|---|---|
+| `ERNASA_TRAINING_MEDIA_QUOTA_MB` | 350 | Toplam eğitim ses/video kotası |
+| `ERNASA_TRAINING_EVAL_MODEL` | gpt-5 | Eğitim değerlendirme modeli |
+| `ERNASA_TRANSCRIBE_MODEL` | whisper-1 | Konuşma dökümü modeli (25 MB üzeri kayıtlar dökülmez) |
