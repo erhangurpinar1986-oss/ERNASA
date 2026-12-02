@@ -100,11 +100,8 @@ def initialize_schema():
 
 
 def _origin_ok(request: Request):
-    origin = request.headers.get("origin", "")
-    trusted = {"https://ernasa.com", "https://www.ernasa.com"}
-    if os.getenv("ERNASA_IK_LOCAL_PREVIEW") == "1":
-        trusted.update({"http://127.0.0.1:8081", "http://localhost:8081"})
-    if origin not in trusted:
+    import request_origin
+    if not request_origin.same_origin(request):
         raise HTTPException(status_code=403, detail="İstek kaynağı geçersiz.")
 
 
@@ -134,8 +131,10 @@ def _safe_type(content_type: str) -> str:
 
 
 def _headers():
+    # same-origin: başka sitelere hiçbir yönlendiren bilgisi gitmez; tarayıcı kendi sunucumuza yapılan
+    # POST isteklerinde gerçek Origin'i gönderir (no-referrer altında bazı tarayıcılar "null" yazar).
     return {"Cache-Control":"private, no-store", "X-Robots-Tag":"noindex, nofollow",
-            "Referrer-Policy":"no-referrer"}
+            "Referrer-Policy":"same-origin"}
 
 
 @router.get("/egitim/{token}", include_in_schema=False)

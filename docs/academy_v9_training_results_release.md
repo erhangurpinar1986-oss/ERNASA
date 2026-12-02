@@ -46,11 +46,13 @@ Bu sürüm **kurucu onayı olmadan canlıya alınmaz.** Render `ERNASA` servisin
 
 ## 6. Son kalite kontrolü (02.12.2026) eklemeleri
 
-* **Ticari kurallar (Akademi içeriği):** yeni müşteri ilk uygun dönem %25, devam %5 · paket yükseltme ayı %0,
-  sonrası %5 · ikinci ürün ilk dönem %0, sonrası %5 · yeniden abonelik %5 · WhatsApp API modülleri komisyon dışı.
-  Rakamlar `academy_content_v9.py` üzerinden merkezi katalogdan (`control/billing_catalog.py`) üretilir; "PRO"
-  kodu adaya "Enterprise" olarak gösterilir. **CONTROL ödeme motoru değiştirilmedi** — çelişkiler
-  `academy_content_v9.CATALOG_CONFLICTS` içinde listelenir ve kurucu kararı bekler.
+* **Ticari kurallar — tek kaynak ERNASA CONTROL (02.12.2026 13:50 talimatı):** oranlar, kural metinleri ve
+  örnekler `control/commission_policy.py`, fiyatlar/komisyon matrahları/paket adları `control/billing_catalog.py`
+  içindedir. Ödeme motoru (`control/sales.py`), Sales Hub fiyat/kaynak/sözleşme şablonu ekranları, komisyon
+  raporu ve Akademi (ders, soru bankası, sınav, SSS, komisyon simülasyonu) bu iki modülden okur; başka modülde
+  oran tanımlanırsa `test_no_module_defines_commission_rates_outside_control_policy` başarısız olur. CONTROL'de
+  yapılan değişiklik Akademi önbelleğini (politika parmak izi) kendiliğinden yeniler. Oranlar değiştirilmedi;
+  kesinleşmiş hak edişler saklanan anlık görüntüden okunur ve yeniden hesaplanmaz.
 * **Ölçme:** doğru cevap ve gerekçe sayfaya gönderilmez; seçenek sırası adaya özel (belirteçten türetilmiş,
   kararlı) karıştırılır; `/v9/deneme` sunucuda değerlendirir. 22 + 7 tekrarlayan soru derse özgü vaka
   sorularıyla değiştirildi. 20 soruluk, tek denemelik genel yeterlilik sınavı (`/v9/sinav`) ve beş yetkinlik

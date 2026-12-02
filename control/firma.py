@@ -172,5 +172,5 @@ def terms_values(db,data):
         nums.append(int(v[key]) if v[key] else None)
     price,vat = scaled(v['price'],'Fiyat'),scaled(v['vat'],'KDV')
     if (price is not None and not v['currency']) or (vat is not None and vat>10000):
-        raise Invalid('Fiyat için para birimi gerekir ve KDV %0–100 olmalıdır.')
+        raise Invalid('Fiyat için para birimi gerekir ve KDV %0–100 olmalıdır.')  # noqa: rate (KDV aralığı)
     return (v['product'],v['version'],*nums,v['period'],price,v['currency'],vat,v['payment'])

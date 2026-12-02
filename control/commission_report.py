@@ -70,8 +70,9 @@ def current_rate(today=None):
 
 def price_rows():
     """HR FLOW list prices and commission table in USD (central catalog)."""
-    return [{"plan": p, "first": commission_usd(p.commission_usd, 25), "later": commission_usd(p.commission_usd, 5)}
-            for p in HR_FLOW]
+    from .commission_policy import ACQUISITION_FIRST, ACQUISITION_LATER
+    return [{"plan": p, "first": commission_usd(p.commission_usd, ACQUISITION_FIRST),
+             "later": commission_usd(p.commission_usd, ACQUISITION_LATER)} for p in HR_FLOW]
 
 
 def _has(db, table):
@@ -161,26 +162,12 @@ def estimate_try(amount_usd, rate):
     return fixed_try_minor(amount_usd, rate.value)
 
 
-# Single wording of the commission policy (2026-11-27) for every Sales Hub / CONTROL screen.
-POLICY_RULES = (
-    "Yeni müşterinin ilk uygun ürün aboneliği: ilk tahsil edilen dönem %25, sonraki uygun dönemler %5.",
-    "Paket yükseltme ayı: eski ve yeni paketin USD komisyon matrahı farkı üzerinden %2 (yeni paketin tamamı üzerinden değil); "
-    "sonraki uygun dönemler yeni paketin matrahı üzerinden %5.",
-    "Temsilcinin kazandırdığı müşteriye sonradan satılan ayrı ürün abonelikleri: ilk tahsil edilen dönemden itibaren %5.",
-    "Aboneliğini iptal edip yeniden başlatan müşteri (30 gün, 60 gün, 6 ay, 1 yıl… süre fark etmez): %5.",
-    "Aynı müşteriye ikinci kez %25 müşteri kazanım komisyonu uygulanmaz.",
-    "Komisyon matrahları ve oranları USD bazındadır; KDV ve fiyata dahil ödeme sistemi maliyetleri matraha dahil değildir. "
-    "WhatsApp API modülleri komisyon dışıdır. Tahsilat doğrulanmadan hak ediş oluşmaz.",
-)
-POLICY_SHORT = ("Komisyon (USD): ilk ürün aboneliği %25, sonraki dönemler %5 · paket yükseltme ayı matrah farkının %2'si, "
-                "sonra %5 · ayrı ürün ve yeniden abonelik %5 · aynı müşteriye ikinci kez %25 yok.")
+# Single wording of the commission policy: defined once in control.commission_policy (read live).
+from .commission_policy import upgrade_examples  # noqa: E402,F401
 
 
-def upgrade_examples():
-    """All upward HR FLOW package changes from the central catalog: (from, to, diff USD, %2 USD)."""
-    out = []
-    for i, old in enumerate(HR_FLOW):
-        for new in HR_FLOW[i + 1:]:
-            diff = new.commission_usd - old.commission_usd
-            out.append((old.name, new.name, diff, commission_usd(diff, 2)))
-    return out
+def __getattr__(name):
+    if name in ("POLICY_RULES", "POLICY_SHORT"):
+        from . import commission_policy
+        return getattr(commission_policy, name)
+    raise AttributeError(name)

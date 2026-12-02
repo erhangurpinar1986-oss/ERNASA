@@ -82,11 +82,8 @@ class Feedback(BaseModel):
 
 
 def _origin_ok(request):
-    origin=request.headers.get("origin","")
-    allowed={"https://ernasa.com","https://www.ernasa.com"}
-    if os.getenv("ERNASA_IK_LOCAL_PREVIEW")=="1":
-        allowed.update(("http://localhost:8081","http://127.0.0.1:8081"))
-    if origin not in allowed:
+    import request_origin
+    if not request_origin.same_origin(request):
         raise HTTPException(403,"İstek kaynağı geçersiz.")
 
 
@@ -119,7 +116,7 @@ def public_survey(source:str="",token:str=""):
     # Token is not embedded in a third-party URL or referrer; static HTML owns a
     # same-origin POST. The page URL itself remains bearer-sensitive.
     return HTMLResponse(_SURVEY_HTML.read_text(encoding="utf-8"),headers={
-        "Cache-Control":"no-store", "Referrer-Policy":"no-referrer",
+        "Cache-Control":"no-store", "Referrer-Policy":"same-origin",
         "X-Robots-Tag":"noindex,nofollow"})
 
 
