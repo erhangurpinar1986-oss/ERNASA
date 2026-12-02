@@ -80,8 +80,12 @@ def save_context(db, digest: str, module_id: str, kind: str, scenario_id: str):
 @router.post("/api/egitim/{token}/video", status_code=201)
 async def submit_video(request: Request, token: str, module_id: str = Form(...),
                        consent: str = Form(...), scenario_id: str = Form("tanitim"),
-                       video: UploadFile = File(...)):
+                       video: UploadFile = File(...), duration_seconds: str = Form(""),
+                       activity_id: str = Form("video_presentation")):
     academy_audio._origin_ok(request)
+    duration = academy_audio.parse_duration(duration_seconds)
+    if activity_id != "video_presentation":
+        raise HTTPException(422, "Sunum türü geçersiz.")
     if consent != "yes":
         raise HTTPException(422, "Video göndermek için açık onay gerekli.")
     if scenario_id not in SCENARIOS:
@@ -111,7 +115,9 @@ async def submit_video(request: Request, token: str, module_id: str = Form(...),
         raise HTTPException(415, "Geçerli bir kamera videosu yükleyin.")
     with closing(get_connection()) as db:
         digest, _ = ernasa_training._invite(db, token)
+        academy_audio.check_media_quota(db, len(blob))
         now = datetime.now(timezone.utc).isoformat()
+        recording_id = uuid4().hex
         c = db.cursor()
         c.execute("""INSERT INTO ernasa_training_video
             (id,token_hash,module_id,media_type,video_bytes,byte_size,consented_at,submitted_at)
@@ -120,11 +126,13 @@ async def submit_video(request: Request, token: str, module_id: str = Form(...),
                 media_type=excluded.media_type,video_bytes=excluded.video_bytes,
                 byte_size=excluded.byte_size,consented_at=excluded.consented_at,
                 submitted_at=excluded.submitted_at""",
-            (uuid4().hex, digest, module_id, media, blob, len(blob), now, now))
+            (recording_id, digest, module_id, media, blob, len(blob), now, now))
         save_context(db, digest, module_id, "video", scenario_id)
+        academy_audio.record_media_meta(db, digest, recording_id, "video", activity_id, module_id, media,
+                                        len(blob), duration, now)
         db.commit()
-    return {"received": True, "module_id": module_id,
-            "submitted_at": now, "size_bytes": len(blob), "scenario_id": scenario_id}
+    return {"received": True, "module_id": module_id, "recording_id": recording_id, "verified": True,
+            "submitted_at": now, "size_bytes": len(blob), "scenario_id": scenario_id, "duration_seconds": duration}
 
 
 def _tenant(company_id):
@@ -178,14 +186,18 @@ def _media(request: Request, recording_id: str, kind: str):
 
 
 @router.get("/api/egitim/ik/kayitlar/{kind}/{recording_id}")
-def hr_play(request: Request, kind: str, recording_id: str):
+def hr_play(request: Request, kind: str, recording_id: str, indir: int = 0):
     if kind not in ("ses", "video"):
         raise HTTPException(404, "Kayıt türü geçersiz.")
     payload, media = _media(request, recording_id, kind)
+    extension = {"audio/webm": "webm", "audio/ogg": "ogg", "audio/mp4": "m4a", "video/webm": "webm",
+                 "video/mp4": "mp4"}.get(media, "bin")
+    disposition = (f'attachment; filename="ERNASA_Egitim_{"Ses" if kind == "ses" else "Video"}_Sunumu_'
+                   f'{recording_id[:8]}.{extension}"' if indir else "inline")
     return Response(content=payload, media_type=media,
                     headers={**academy_audio._headers(),
                              "X-Content-Type-Options": "nosniff",
-                             "Content-Disposition": "inline"})
+                             "Content-Disposition": disposition})
 
 
 @router.delete("/api/egitim/ik/kayitlar/{kind}/{recording_id}", status_code=204)

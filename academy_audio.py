@@ -21,11 +21,48 @@ from shield_sessions import verify_ik_session
 
 router = APIRouter()
 MAX_BYTES = 12 * 1024 * 1024
-ALLOWED_MODULES = frozenset((
+LEGACY_ALLOWED_MODULES = frozenset((
     "vizyon", "paneller", "ats", "cv_analiz", "iki_asama", "mulakat",
     "rapor", "guvenlik", "demo", "avcilik", "kesif", "crm",
     "müzakere", "kurumsal", "almanya", "metrik",
 ))
+# V9 ders kimlikleri de kabul edilir (önceden yalnız eski 16 modül kabul ediliyordu).
+from academy_assignments import V9_MODULE_TITLES as _V9_MODULES  # noqa: E402
+ALLOWED_MODULES = LEGACY_ALLOWED_MODULES | frozenset(_V9_MODULES)
+MEDIA_QUOTA_BYTES = int(os.getenv("ERNASA_TRAINING_MEDIA_QUOTA_MB", "350")) * 1024 * 1024
+
+
+def check_media_quota(db, incoming):
+    """Kalıcı depolama (PostgreSQL) dolmasın: toplam eğitim kaydı boyutu sınırı."""
+    c = db.cursor()
+    c.execute("""SELECT COALESCE((SELECT SUM(byte_size) FROM ernasa_training_audio),0)
+        + COALESCE((SELECT SUM(byte_size) FROM ernasa_training_video),0) AS used""")
+    used = int(c.fetchone()["used"] or 0)
+    if used + incoming > MEDIA_QUOTA_BYTES:
+        raise HTTPException(507, "Eğitim kayıt depolama alanı dolu. Kaydın tarayıcında duruyor; lütfen "
+                                 "İK yetkilisine bildir ve daha sonra tekrar gönder.")
+
+
+def record_media_meta(db, digest, recording_id, kind, activity_id, module_id, media_type, size,
+                      duration_seconds, moment):
+    """Sunucu doğrulamalı kayıt meta verisi; önceki kayıt 'değiştirildi' olarak işaretlenir (silinmez)."""
+    c = db.cursor()
+    c.execute("""UPDATE ernasa_training_media_meta SET superseded_at=? WHERE token_hash=? AND kind=?
+        AND activity_id=? AND superseded_at IS NULL""", (moment, digest, kind, activity_id))
+    c.execute("""INSERT INTO ernasa_training_media_meta (media_id,token_hash,kind,activity_id,module_id,media_type,
+        byte_size,duration_seconds,transcript_status,consented_at,submitted_at)
+        VALUES(?,?,?,?,?,?,?,?,'pending',?,?)""",
+        (recording_id, digest, kind, activity_id, module_id, media_type, size, duration_seconds, moment, moment))
+
+
+def parse_duration(value):
+    try:
+        seconds = float(value) if value not in (None, "") else None
+    except ValueError:
+        raise HTTPException(422, "Kayıt süresi geçersiz.") from None
+    if seconds is not None and not 0 < seconds <= 3600:
+        raise HTTPException(422, "Kayıt süresi geçersiz.")
+    return seconds
 # Browser-generated formats accepted; never accept arbitrary file extensions.
 AUDIO_TYPES = {
     "audio/webm": "webm",
@@ -52,6 +89,10 @@ def initialize_schema():
             UNIQUE(token_hash,module_id)
         )""")
         c.execute("CREATE INDEX IF NOT EXISTS ernasa_training_audio_owner ON ernasa_training_audio(token_hash,submitted_at)")
+        import academy_results  # kayıt meta verisi (süre, döküm) yüklemeyle aynı işlemde yazılır
+        for statement in academy_results._ddl():
+            if "ernasa_training_media_meta" in statement:
+                c.execute(statement)
         # Default 30-day retention for training audio. Expired material is purged on startup.
         expires_before=(datetime.now(timezone.utc)-timedelta(days=30)).isoformat()
         c.execute("DELETE FROM ernasa_training_audio WHERE submitted_at < ?", (expires_before,))
@@ -180,8 +221,12 @@ def academy_page(token: str):
 @router.post("/api/egitim/{token}/ses", status_code=201)
 async def submit_voice(request: Request, token: str, module_id: str = Form(...),
                        consent: str = Form(...), scenario_id: str = Form("tanitim"),
-                       audio: UploadFile = File(...)):
+                       audio: UploadFile = File(...), duration_seconds: str = Form(""),
+                       activity_id: str = Form("audio_presentation")):
     _origin_ok(request)
+    duration = parse_duration(duration_seconds)
+    if activity_id != "audio_presentation":
+        raise HTTPException(422, "Sunum türü geçersiz.")
     if module_id not in ALLOWED_MODULES:
         raise HTTPException(422, "Eğitim modülü geçersiz.")
     from academy_assignments import assigned_modules
@@ -211,6 +256,7 @@ async def submit_voice(request: Request, token: str, module_id: str = Form(...),
         raise HTTPException(415, "Geçerli bir tarayıcı ses kaydı gerekli.")
     with closing(get_connection()) as db:
         digest, row = ernasa_training._invite(db, token)
+        check_media_quota(db, len(data))
         now = datetime.now(timezone.utc).isoformat()
         recording_id = uuid4().hex
         db.cursor().execute("""INSERT INTO ernasa_training_audio
@@ -223,9 +269,10 @@ async def submit_voice(request: Request, token: str, module_id: str = Form(...),
             (recording_id, digest, module_id, media_type, data, len(data), now, now))
         from academy_video import save_context
         save_context(db, digest, module_id, "ses", scenario_id)
+        record_media_meta(db, digest, recording_id, "ses", activity_id, module_id, media_type, len(data), duration, now)
         db.commit()
-    return {"received": True, "module_id":module_id,
-            "size_bytes":len(data), "submitted_at":now}
+    return {"received": True, "module_id":module_id, "recording_id": recording_id, "verified": True,
+            "size_bytes":len(data), "submitted_at":now, "duration_seconds": duration}
 
 
 @router.get("/api/egitim/{token}/sesler")
