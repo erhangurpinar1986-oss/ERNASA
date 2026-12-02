@@ -13,12 +13,38 @@ class Plan:
     commission_usd: Decimal | None = None
 
 
+# Kurucu kararı 02.12.2026 · HR FLOW + ATS paketleri (CATALOG_VERSION). Satış fiyatı = komisyon matrahı ×
+# (1 + PAYMENT_COST_RATE), iki haneye yuvarlanır; KDV (VAT_RATE) ayrıca eklenir. Ödeme kuruluşu/banka maliyeti
+# ve KDV komisyon matrahına dahil değildir. Plan(ad, KDV hariç aylık USD, aylık CV, pozisyon, İK kullanıcısı, matrah)
+CATALOG_VERSION = "2026-12-02"
+PAYMENT_COST_RATE = Decimal("0.0899")
+VAT_RATE = Decimal("0.20")
 HR_FLOW = (
+    Plan("Starter", Decimal("108.98"), 10, 1, 1, Decimal("99.99")),
+    Plan("Growth", Decimal("272.46"), 100, 2, 3, Decimal("249.99")),
+    Plan("Business", Decimal("544.94"), 250, 5, 5, Decimal("499.99")),
+    Plan("Enterprise", Decimal("1089.89"), 400, 7, 7, Decimal("999.99")),
+)
+# Önceki katalog sürümü (2026-11-27). YALNIZCA geçmiş tekliflerin/tahsilatların komisyon matrahını ve önceki
+# paketini tanımak için tutulur; yeni teklifte, fiyat listesinde veya eğitimde kullanılmaz. Saklanan teklif
+# anlık görüntüsü (fiyat, kapasite, kullanıcı) değişmez; kesinleşmiş hak edişler yeniden hesaplanmaz.
+HR_FLOW_PREVIOUS = (
     Plan("Starter", Decimal("109.99"), 100, 2, 1, Decimal("99.99")),
     Plan("Growth", Decimal("269.99"), 500, 10, 3, Decimal("249.99")),
     Plan("Business", Decimal("539.99"), 1000, 20, 5, Decimal("499.99")),
     Plan("PRO", Decimal("1079.99"), 2500, 50, 15, Decimal("999.99")),
 )
+
+
+def sale_price_usd(basis_usd):
+    """KDV hariç satış fiyatı: komisyon matrahı + %8,99 ödeme maliyeti (iki haneye yuvarlanır)."""
+    return (Decimal(basis_usd) * (1 + PAYMENT_COST_RATE)).quantize(Decimal("0.01"), rounding=ROUND_HALF_UP)
+
+
+def gross_with_vat_usd(monthly_usd):
+    return (Decimal(monthly_usd) * (1 + VAT_RATE)).quantize(Decimal("0.01"), rounding=ROUND_HALF_UP)
+
+
 EDUCATION = (
     Plan("Starter", Decimal("75"), 10),
     Plan("Growth", Decimal("150"), 50),
@@ -47,13 +73,19 @@ def quote_amounts(plan: Plan, usd_try: Decimal, vat_rate: Decimal) -> QuoteAmoun
     return QuoteAmounts(net, vat, net + vat)
 
 
+def _matching_hr_plan(plan_name, monthly_usd):
+    """Teklifteki (paket, fiyat) çifti güncel veya önceki katalog sürümüyle birebir eşleşirse o paket."""
+    price = Decimal(str(monthly_usd))
+    return next((p for p in HR_FLOW + HR_FLOW_PREVIOUS if p.name == plan_name and p.monthly_usd == price), None)
+
+
 def commission_basis_for_quote(quote):
     """Preserve historical quote pricing; exclude the approved payment allowance on new HR quotes."""
     net = int(quote["net_minor"])
     if quote["product"] != "hr_flow":
         return net
-    plan = next((p for p in HR_FLOW if p.name == quote["plan_name"]), None)
-    if plan is None or Decimal(str(quote["monthly_usd"])) != plan.monthly_usd:
+    plan = _matching_hr_plan(quote["plan_name"], quote["monthly_usd"])
+    if plan is None:
         return net
     basis = (plan.commission_usd * Decimal(str(quote["exchange_rate"])) * 100).quantize(Decimal(1), rounding=ROUND_HALF_UP)
     return min(net, int(basis))
@@ -75,11 +107,14 @@ def fixed_try_minor(amount_usd: Decimal, fx_rate: Decimal) -> int:
 def commission_basis_usd(product, plan_name, monthly_usd):
     """Approved USD commission basis from the central catalog; None if the quote does not match
     a current catalog price (historical quotes keep their TRY rules)."""
-    plans = HR_FLOW if product == "hr_flow" else EDUCATION if product == "education" else ()
+    if product == "hr_flow":
+        plan = _matching_hr_plan(plan_name, monthly_usd)
+        return plan.commission_usd if plan else None
+    plans = EDUCATION if product == "education" else ()
     plan = next((p for p in plans if p.name == plan_name), None)
     if plan is None or Decimal(str(monthly_usd)) != plan.monthly_usd:
         return None
-    return plan.commission_usd if product == "hr_flow" else plan.monthly_usd
+    return plan.monthly_usd
 
 
 def commission_fx_for_quote(quote):

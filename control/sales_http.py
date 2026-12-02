@@ -12,7 +12,7 @@ import time
 from decimal import Decimal
 from urllib.parse import parse_qs, urlsplit
 
-from .billing_catalog import EDUCATION, HR_FLOW
+from .billing_catalog import EDUCATION, HR_FLOW, PAYMENT_COST_RATE, VAT_RATE, gross_with_vat_usd
 from . import sales
 
 LABELS = {
@@ -763,14 +763,16 @@ def content(c, db, identity, tab, ref=None):
             prices = cr.price_rows()
             hr_rows = [
                 [r['plan'].name, cr.usd(r['plan'].monthly_usd), cr.usd(r['plan'].commission_usd), cr.usd(r['first']), cr.usd(r['later']),
-                 cr.usd((r['plan'].monthly_usd * Decimal('1.20')).quantize(Decimal('0.01'))), str(r['plan'].capacity),
+                 cr.usd(gross_with_vat_usd(r['plan'].monthly_usd)), str(r['plan'].capacity),
                  str(r['plan'].positions), str(r['plan'].hr_users)]
                 for r in prices
             ]
             education_rows = [
                 [plan.name, cr.usd(plan.monthly_usd), str(plan.capacity)] for plan in EDUCATION
             ]
-            out += c.card('ERNASA HR FLOW', '<p>ATS ve AI mülakat tek ürün; bir aday süreci bir işlem hakkıdır. Tablodaki bütün tutarlar <strong>Amerikan doları (USD)</strong> cinsindendir.</p>'+c.table(('Paket','Aylık fiyat + KDV (USD)','Komisyon matrahı (USD)',f'İlk dönem %{policy.ACQUISITION_FIRST} (USD)',f'Sonraki dönem %{policy.ACQUISITION_LATER} (USD)','KDV dahil fiyat (USD)','Aylık aday','Aktif pozisyon','İK hesabı'),hr_rows))
+            out += c.card('ERNASA HR FLOW + ATS', '<p>ATS ve AI mülakat tek ürün; bir aday süreci bir işlem hakkıdır. Tablodaki bütün tutarlar <strong>Amerikan doları (USD)</strong> cinsindendir. '
+                          f'KDV hariç satış fiyatına %{policy.pct_text(PAYMENT_COST_RATE)} ödeme maliyeti dahildir; KDV %{policy.pct_text(VAT_RATE)} ayrıca uygulanır. '
+                          'Komisyon matrahına ödeme kuruluşu/banka maliyeti ve KDV dahil değildir.</p>'+c.table(('Paket','KDV hariç satış (USD)','Komisyon matrahı (USD)',f'İlk dönem %{policy.ACQUISITION_FIRST} (USD)',f'Sonraki dönem %{policy.ACQUISITION_LATER} (USD)','KDV dahil fiyat (USD)','Aylık CV','Pozisyon','İK kullanıcısı'),hr_rows))
             rate = cr.current_rate()
             if rate is None:
                 out += c.card('Güncel TCMB kuru ve tahmini TL komisyon','<p role="status">Güncel TCMB USD döviz satış kuru şu an doğrulanamadı; tahmini TL karşılıkları gösterilmiyor. Sabit veya elle girilmiş kur kullanılmaz.</p>')
@@ -782,14 +784,13 @@ def content(c, db, identity, tab, ref=None):
                     + c.table(('Paket',f'İlk dönem %{policy.ACQUISITION_FIRST} (USD)','Tahmini TL',f'Sonraki dönem %{policy.ACQUISITION_LATER} (USD)','Tahmini TL'),
                               [[r['plan'].name, cr.usd(r['first']), cr.try_text(cr.estimate_try(r['first'], rate)),
                                 cr.usd(r['later']), cr.try_text(cr.estimate_try(r['later'], rate))] for r in prices]))
-            out += c.card(f'Paket yükseltme komisyonu (%{policy.UPGRADE_MONTH}, USD)',
-                f'<p>Yükseltme ayında komisyon, eski ve yeni paketin USD komisyon matrahı <strong>farkı</strong> üzerinden %{policy.UPGRADE_MONTH}’dir; '
-                f'yeni paketin tamamı üzerinden hesaplanmaz. Sonraki uygun dönemlerde yeni paketin matrahı üzerinden %{policy.UPGRADE_LATER} uygulanır. '
-                'Yükseltme farkı tahsil edilmeden komisyon oluşmaz; belirsiz durumlar CONTROL incelemesine alınır.</p>'
-                + c.table(('Yükseltme','Matrah farkı (USD)',f'%{policy.UPGRADE_MONTH} komisyon (USD)'),
-                          [[f'{a} → {b}', cr.usd(d), cr.usd(u)] for a, b, d, u in cr.upgrade_examples()]))
+            out += c.card('Paket yükseltme komisyonu (USD)',
+                f'<p>Paket yükseltme ayında komisyon %{policy.UPGRADE_MONTH}’dır. Sonraki uygun dönemlerde yeni paketin USD komisyon '
+                f'matrahı üzerinden %{policy.UPGRADE_LATER} uygulanır. Belirsiz durumlar CONTROL incelemesine alınır.</p>'
+                + c.table(('Yükseltme',f'Yükseltme ayı %{policy.UPGRADE_MONTH} (USD)',f'Sonraki dönem %{policy.UPGRADE_LATER} (USD)'),
+                          [[f'{a} → {b}', cr.usd(m), cr.usd(l)] for a, b, m, l in cr.upgrade_examples()]))
             out += c.card('ERNASA Eğitim Platformu', '<p>Ayrı abonelik. Eğitim atama, ilerleme takibi, bilgi ölçme ve izinli sesli/görüntülü sunum. AI eğitim raporu geliştirme ve kabul testi sonrasında sunulur. '
-                          f'HR FLOW kullanan müşteriye satıldığında ayrı ürün aboneliğidir: ilk aydan itibaren %{policy.SEPARATE_PRODUCT} komisyon (komisyon matrahı aylık USD fiyatıdır).</p>'+c.table(('Paket','Aylık fiyat (USD)','Aylık eğitim katılımcısı'),education_rows))
+                          f'HR FLOW kullanan müşteriye satıldığında ikinci üründür: ilk abonelik dönemi %{policy.SECOND_PRODUCT_FIRST}, sonraki dönemler %{policy.SECOND_PRODUCT_LATER} komisyon (komisyon matrahı aylık USD fiyatıdır).</p>'+c.table(('Paket','Aylık fiyat (USD)','Aylık eğitim katılımcısı'),education_rows))
             out += c.card('Kuruma özel eğitim içeriği', c.table(('Hizmet','Konu başına (TL)'),[['Hazır dokümandan eğitim','750'],['Özgün eğitim ve sınav','1.750'],['İleri teknik / mesleki eğitim','3.500'],['Özel video / animasyon','Özel teklif']]))
             out += c.card('Fiyat koşulları','<p>Fiyatlar KDV hariçtir. Türkiye sözleşme, fatura ve tahsilatları TL ile yapılır. Sabit kur kampanyası yoktur. Güncel kur ve TL tutarı resmi teklif aşamasında CONTROL tarafından doğrulanır. Liste fiyatı resmi teklif değildir; indirim ve teklif onayı CONTROL yetkisindedir.</p>')
         if section == 'resources':

@@ -115,7 +115,7 @@ def test_migration_007_bank_transfer_confirmation_on_postgres():
         rate = ExchangeRate(Decimal("42.50000000"), date(2026, 11, 25))
         checkout_id = bp.start_bank_checkout(db, ref=ref, rate=rate, vat_rate=Decimal("0.20"), now=now)
         shown = bp.bank_checkout(db, ref)
-        assert shown["iban"] == "TR330006100519786457841326" and shown["gross_minor"] == 1376950
+        assert shown["iban"] == "TR330006100519786457841326" and shown["gross_minor"] == 1389546
         assert [r["id"] for r in bp.pending_bank_payments(db)] == [checkout_id]
         db.execute("SAVEPOINT snapshot")
         with pytest.raises(psycopg2.errors.RaiseException):
@@ -126,9 +126,9 @@ def test_migration_007_bank_transfer_confirmation_on_postgres():
             bp.confirm_bank_payment(db, actor=actor, checkout_id=checkout_id, transaction_id="PG-TX-1",
                                     gross_minor=1376949, now=now)
         assert bp.confirm_bank_payment(db, actor=actor, checkout_id=checkout_id, transaction_id="PG-TX-1",
-                                       gross_minor=1376950, now=now) == "activated"
+                                       gross_minor=1389546, now=now) == "activated"
         assert bp.confirm_bank_payment(db, actor=actor, checkout_id=checkout_id, transaction_id="PG-TX-1",
-                                       gross_minor=1376950, now=now) == "already_processed"
+                                       gross_minor=1389546, now=now) == "already_processed"
         assert db.execute("SELECT status FROM billing_subscriptions WHERE company_id=?",
                           (company_id,)).fetchone()[0] == "active"
         assert bp.pending_bank_payments(db) == []
@@ -267,10 +267,9 @@ def test_migration_009_usd_commission_fixed_try_on_postgres():
         db.close()
 
 
-def test_migration_010_commission_policy_upgrade_two_percent_on_postgres():
-    """Real PostgreSQL 18: 010 widens the rate checks to (0,2,5,25) idempotently without touching rows,
-    and a verified Starter -> Growth upgrade books %2 of the 150.00 USD basis difference
-    (3.00 USD x 50.77 = 152,31 TL) with the upgrade detail stored append-only. Rolled back."""
+def test_migration_010_commission_policy_upgrade_month_on_postgres():
+    """Real PostgreSQL 18: 010 rate checks stay idempotent without touching rows; under the 2026-12-02
+    policy a verified Starter -> Growth upgrade books a 0 commission in the upgrade month. Rolled back."""
     dsn = os.getenv("SALES_TEST_POSTGRES_DSN")
     if not dsn:
         pytest.skip("Disposable local PostgreSQL DSN not supplied")
@@ -324,14 +323,9 @@ def test_migration_010_commission_policy_upgrade_two_percent_on_postgres():
         rows = db.execute("""SELECT m.rate, m.amount_minor, f.basis_usd, f.commission_usd FROM sales_commissions m
                              JOIN sales_commission_fx f ON f.commission_id=m.id JOIN sales_collections col ON col.id=m.collection_id
                              JOIN sales_proposals p ON p.id=col.proposal_id WHERE p.owner_id='pg-rep-010' ORDER BY f.created_at, m.amount_minor DESC""").fetchall()
-        assert [(r["rate"], r["amount_minor"]) for r in rows] == [(25, 126925), (2, 15231)]
-        up = db.execute("SELECT from_plan, to_plan, old_basis_usd, new_basis_usd, diff_usd, commission_usd FROM sales_commission_upgrades WHERE company_id=?", (buyer,)).fetchone()
-        assert (up["from_plan"], up["to_plan"], up["old_basis_usd"], up["new_basis_usd"], up["diff_usd"], up["commission_usd"]) == (
-            "Starter", "Growth", Decimal("99.99"), Decimal("249.99"), Decimal("150.00"), Decimal("3.00"))
-        db.execute("SAVEPOINT up_mut")
-        with pytest.raises(psycopg2.errors.RaiseException):
-            db.execute("UPDATE sales_commission_upgrades SET diff_usd=1")
-        db.execute("ROLLBACK TO SAVEPOINT up_mut")
+        # Politika 2026-12-02: paket yükseltme ayı %0 (kesinleşmiş eski satırlara dokunulmaz)
+        assert [(r["rate"], r["amount_minor"]) for r in rows] == [(25, 126925), (0, 0)]
+        assert db.execute("SELECT COUNT(*) FROM sales_commission_upgrades WHERE company_id=?", (buyer,)).fetchone()[0] == 0
     finally:
         db.raw.rollback()
         db.close()

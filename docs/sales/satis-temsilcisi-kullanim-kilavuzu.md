@@ -17,16 +17,17 @@
 5. **Komisyonlarım:** Tahsilat doğrulanınca hak ediş oluşur.
 
 ## 3. Komisyon kuralları (USD bazlı)
-- Yeni müşterinin ilk uygun ürün aboneliği: ilk tahsil edilen dönem **%25**, sonraki uygun dönemler **%5**.
-- Paket yükseltme ayı: eski ve yeni paket USD matrah **farkının %2'si**; sonraki dönemler yeni matrahın **%5'i**.
-- Kazandırılan müşteriye sonradan satılan **ayrı ürün** abonelikleri: ilk aydan itibaren **%5**.
-- İptal sonrası **yeniden abonelik**: süre ne olursa olsun **%5**.
-- Aynı müşteriye **ikinci kez %25 uygulanmaz**; yeni müşteri kaydı, fırsat veya abonelik numarası geçmişi sıfırlamaz.
-- KDV ve fiyata dahil ödeme sistemi maliyeti matraha dahil değildir; WhatsApp API modülleri komisyon dışıdır.
+<!-- CONTROL:BEGIN kurallar -->
+- Yeni müşterinin ilk ürün aboneliği: ilk tahsil edilen dönem %25, sonraki uygun dönemler %5.
+- Paket yükseltme ayı: %0; sonraki uygun dönemler yeni paketin matrahı üzerinden %5.
+- Temsilcinin kazandırdığı müşteriye satılan ikinci ürün: ilk abonelik dönemi %0, sonraki uygun dönemler %5.
+- Aboneliğini iptal edip yeniden başlatan müşteri (süre fark etmez): %5; aynı müşteriye ikinci kez %25 uygulanmaz.
+- Temsilcinin kazandırmadığı mevcut müşteri: %0. Özel projelerde komisyon CONTROL tarafından belirlenir.
+- Komisyon matrahı merkezi katalogdaki USD tutarıdır; ödeme kuruluşu ve banka maliyetleri ile KDV matraha dahil değildir. WhatsApp API modülleri komisyon dışıdır. Tahsilat doğrulanmadan hak ediş oluşmaz.
 - Komisyon USD olarak iki haneye yuvarlanır, TL hak ediş müşterinin satış işleminde uygulanan TCMB USD döviz satış
   kuruyla tahsilat doğrulandığında kesinleşir. Sonraki kur değişiklikleri tutarı değiştirmez.
 - Ödeme: tahsilatı izleyen ayın 1–15'i arasında, TL olarak, CONTROL onayıyla.
-- Belirsiz durumlar (indirimli/kısmi yükseltme, aynı ay içinde birden fazla yükseltme, önceki paket belirlenemiyorsa)
-  otomatik hak ediş oluşturmaz; CONTROL incelemesine alınır.
+- Belirsiz durumlar (indirimli/kısmi dönem, aynı ay içinde birden fazla yükseltme) CONTROL incelemesine alınır.
+<!-- CONTROL:END kurallar -->
 
 Tablolar ve örnekler: `docs/sales/satis-ortakligi-sozlesmesi-sablonu.md` Ek-1 ve Sales Hub › Satış kaynakları.

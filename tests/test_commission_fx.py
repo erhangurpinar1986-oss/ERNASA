@@ -94,15 +94,15 @@ def fx_rows(db):
 
 
 def test_usd_table_matches_the_approved_schedule():
-    expected = {"Starter": ("109.99", "99.99", "25.00", "5.00"), "Growth": ("269.99", "249.99", "62.50", "12.50"),
-                "Business": ("539.99", "499.99", "125.00", "25.00"), "PRO": ("1079.99", "999.99", "250.00", "50.00")}
+    expected = {"Starter": ("108.98", "99.99", "25.00", "5.00"), "Growth": ("272.46", "249.99", "62.50", "12.50"),
+                "Business": ("544.94", "499.99", "125.00", "25.00"), "Enterprise": ("1089.89", "999.99", "250.00", "50.00")}
     for p in HR_FLOW:
         assert (str(p.monthly_usd), str(p.commission_usd), str(commission_usd(p.commission_usd, 25)),
                 str(commission_usd(p.commission_usd, 5))) == expected[p.name]
     assert fixed_try_minor(Decimal("25.00"), Decimal("50.77")) == 126925          # spec example: 1.269,25 TL
     assert fixed_try_minor(Decimal("0.01"), Decimal("50.775")) == 51             # ROUND_HALF_UP to kuruş
     assert commission_usd(Decimal("0.10"), 25) == Decimal("0.03")                 # cents first, half up
-    assert cr.usd(Decimal("1079.99")) == "$1.079,99"
+    assert cr.usd(Decimal("1089.89")) == "$1.089,89"
 
 
 def test_spec_example_fixed_at_sale_rate_and_unchanged_when_rate_rises_or_falls(db, monkeypatch):
@@ -146,30 +146,32 @@ def test_renewal_uses_its_own_sale_rate_and_never_reapplies_25(db):
     assert fx_rows(db)[-1]["rate"] == 5 and fx_rows(db)[-1]["amount_minor"] == 25385   # 5.00 USD x 50.77
 
 
-def test_upgrade_month_two_percent_of_difference_then_five_percent(db):
+def test_upgrade_month_zero_then_five_percent(db):
     customer, prop = sale(db, 3, tax="3333333333")
     pay_bank(db, prop, "Starter")
     _, up = sale(db, 3, kind="upgrade", customer=customer)
     day = lambda n: (date.fromisoformat(START) + timedelta(days=n)).isoformat()
     pay_bank(db, up, "Business", period_start=day(31))
     pay_bank(db, up, "Business", period_start=day(62))
-    # Starter -> Business: (499.99 - 99.99) = 400.00 USD x %2 = 8.00 USD x 50.77 = 406,16 TL; then %5 of 499.99 = 25.00 USD
-    assert [(r["rate"], r["amount_minor"]) for r in fx_rows(db)] == [(25, 126925), (2, 40616), (5, 126925)]
+    # Starter -> Business (politika 2026-12-02): yükseltme ayı %0; sonra %5 of 499.99 = 25.00 USD x 50.77
+    assert [(r["rate"], r["amount_minor"]) for r in fx_rows(db)] == [(25, 126925), (0, 0), (5, 126925)]
 
 
-def test_second_product_five_percent_from_first_period(db):
+def test_second_product_zero_first_period_then_five_percent(db):
     customer, prop = sale(db, 4, tax="4444444444")
     pay_bank(db, prop, "Starter")
     _, addon = sale(db, 4, kind="addon", customer=customer)
     pay_bank(db, addon, "Growth", period_start=(date.fromisoformat(START) + timedelta(days=31)).isoformat())
+    assert fx_rows(db)[-1]["rate"] == 0 and fx_rows(db)[-1]["amount_minor"] == 0
+    pay_bank(db, addon, "Growth", period_start=(date.fromisoformat(START) + timedelta(days=62)).isoformat())
     assert fx_rows(db)[-1]["rate"] == 5 and fx_rows(db)[-1]["amount_minor"] == fixed_try_minor(Decimal("12.50"), Decimal("50.77"))
 
 
 def test_shopier_and_bank_give_identical_fixed_entitlements(db):
     _, p1 = sale(db, 2)
     _, p2 = sale(db, 3, tax="2222222222")
-    order = pay_shopier(db, p1, "PRO")
-    pay_bank(db, p2, "PRO")
+    order = pay_shopier(db, p1, "Enterprise")
+    pay_bank(db, p2, "Enterprise")
     a, b = fx_rows(db)
     assert a["amount_minor"] == b["amount_minor"] == fixed_try_minor(Decimal("250.00"), Decimal("50.77")) == 1269250
     # duplicate webhook delivery: no second commission
@@ -232,9 +234,10 @@ def test_price_list_in_usd_with_current_rate_estimates(db, monkeypatch):
     monkeypatch.setattr(tcmb_rates, "fetch_latest_usd_selling_rate",
                         lambda today, max_age_days=4: tcmb_rates.ExchangeRate(Decimal("50.7700"), date(2026, 11, 27)))
     page = sales_http.content(app, db, (REP_A, "csrf", {"name": "D", "email": "a"}), "catalog")
-    for text in ("Aylık fiyat + KDV (USD)", "Komisyon matrahı (USD)", "İlk dönem %25 (USD)", "Sonraki dönem %5 (USD)",
-                 "$109,99", "$99,99", "$25,00", "$5,00", "$1.079,99", "$999,99", "$250,00", "$50,00",
-                 "Aylık aday", "Aktif pozisyon", "İK hesabı", "KDV dahil fiyat (USD)",
+    for text in ("KDV hariç satış (USD)", "Komisyon matrahı (USD)", "İlk dönem %25 (USD)", "Sonraki dönem %5 (USD)",
+                 "$108,98", "$99,99", "$25,00", "$5,00", "$1.089,89", "$999,99", "$250,00", "$50,00", "$1.307,87",
+                 "Aylık CV", "Pozisyon", "İK kullanıcısı", "KDV dahil fiyat (USD)", "%8,99 ödeme maliyeti", "KDV %20",
+                 "Enterprise", "Yükseltme ayı %0 (USD)",
                  "50,7700 TL", "27.11.2026", "tahminidir", "1.269,25 TL", "253,85 TL"):
         assert text in page, text
     cr._CACHE.clear()

@@ -284,11 +284,12 @@ def _book(db, p, op, c, period, reference, amount, cost, collected_on, verified_
 
     Commission policy (control.commission_policy, the single commercial source; rates are read from there):
     - first product subscription of a won customer without any earlier collection: ACQUISITION_FIRST once per
-      customer (sales_first_product index + customer_has_history), later periods ACQUISITION_LATER;
-    - package upgrade month: UPGRADE_MONTH of the positive USD basis difference (old -> new package), later
-      periods on the new basis; ambiguous cases go to CONTROL review;
-    - separate product / add-on subscriptions and re-subscriptions (any gap): SEPARATE_PRODUCT from period 1;
+      customer (sales_first_product index + customer_has_history); later periods ACQUISITION_LATER;
+    - package upgrade month (kind 'upgrade'): UPGRADE_MONTH; later periods UPGRADE_LATER on the new basis;
+    - second product (kind 'addon'): SECOND_PRODUCT_FIRST in its first period, later SECOND_PRODUCT_LATER;
+    - re-subscription (kind 'subscription' with earlier history): RESUBSCRIPTION;
     - existing (not won) customer: EXISTING_CUSTOMER. Projects: manual CONTROL decision.
+    Commissions already booked are stored rows/snapshots and are never recalculated.
     With commission_fx (verified payments) the commission is USD-based, rounded to cents, and fixed in
     TRY at the sale's TCMB rate; the snapshot is stored and never recalculated.
     Rates come only from control.commission_policy (single commercial source)."""
@@ -310,8 +311,10 @@ def _book(db, p, op, c, period, reference, amount, cost, collected_on, verified_
                 rate = policy.EXISTING_CUSTOMER
             elif op['kind'] == 'upgrade':
                 rate, upgrade_month = policy.UPGRADE_MONTH, True
+            elif op['kind'] == 'addon':
+                rate = policy.SECOND_PRODUCT_FIRST
             else:
-                rate = policy.SEPARATE_PRODUCT
+                rate = policy.RESUBSCRIPTION
         else:
             sub_id = sub['id']
             if db.execute('SELECT 1 FROM sales_collections WHERE subscription_id=? AND held=1', (sub_id,)).fetchone():
@@ -319,10 +322,13 @@ def _book(db, p, op, c, period, reference, amount, cost, collected_on, verified_
             last = db.execute('SELECT MAX(period) FROM sales_collections WHERE subscription_id=?', (sub_id,)).fetchone()[0]
             if period != last+1:
                 fail('Tahsilat dönemi mükerrer veya sırasız.')
-            rate = policy.ACQUISITION_LATER if won else policy.EXISTING_CUSTOMER
+            if not won:
+                rate = policy.EXISTING_CUSTOMER
+            else:
+                rate = {'upgrade': policy.UPGRADE_LATER, 'addon': policy.SECOND_PRODUCT_LATER}.get(op['kind'], policy.ACQUISITION_LATER)
     elif period != 1:
         fail('Tek seferlik proje dönemi 1 olmalı.', 422)
-    if upgrade_month and commission_fx is None:
+    if upgrade_month and rate and commission_fx is None:
         fail('Paket yükseltme komisyonu yalnız doğrulanmış USD bazlı tahsilatta hesaplanır; CONTROL incelemesine alındı.')
     target = uid()
     db.execute('INSERT INTO sales_collections(id,proposal_id,subscription_id,period,reference,net_minor,cost_minor,collected_on,verified_by,reason) VALUES(?,?,?,?,?,?,?,?,?,?)',
@@ -349,7 +355,7 @@ def _book(db, p, op, c, period, reference, amount, cost, collected_on, verified_
                 fail('Komisyon matrahı tahsilattan büyük olamaz.', 422)
             usd_basis = Decimal(commission_fx['basis_usd'])
             upgrade = None
-            if upgrade_month:
+            if upgrade_month and rate:
                 old = commission_fx.get('previous_basis_usd')
                 if old is None or not commission_fx.get('previous_plan'):
                     fail('Yükseltme öncesi paket doğrulanamadı; komisyon CONTROL incelemesine alındı.')

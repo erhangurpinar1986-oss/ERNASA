@@ -28,38 +28,47 @@ def usd(value):
 
 # ---------------------------------------------------------------- 1) ticari kurallar = ERNASA CONTROL
 def test_academy_commercial_content_is_generated_from_control_policy():
+    from control import billing_catalog
     from control import commission_policy as policy
     from control import commission_report
     lessons = {l["id"]: l for l in academy_results.curriculum()["lessons"].values()}
     text = json.dumps([lessons[i] for i in ("komisyon-ilk", "komisyon-devam", "komisyon-sifir")], ensure_ascii=False)
-    for rule in policy.POLICY_RULES[:3]:
+    for rule in policy.POLICY_RULES:
         assert rule in text  # CONTROL'deki tek ifade aynen kullanılır
-    assert "Enterprise" not in text and "PRO" in text  # paket adları CONTROL kataloğundaki gibi
+    assert "Enterprise" in text and "PRO" not in text
+    assert "7 pozisyon, aylık 400 CV, 7 İK kullanıcısı" in text and "%8,99 ödeme maliyeti" in text
     q = {qq["prompt"]: qq for l in lessons.values() for qq in l["questions"]}
-    growth, pro, business = (policy.basis_usd(n) for n in ("Growth", "PRO", "Business"))
+    growth, enterprise = policy.basis_usd("Growth"), policy.basis_usd("Enterprise")
     edu = policy.basis_usd("Starter", "education")
     first = q["Growth paketiyle başlayan, temsilcinin kazandırdığı yeni müşterinin ilk dönem komisyonu nedir?"]
     assert first["answers"][first["right"]] == f"{usd(growth * Decimal(policy.ACQUISITION_FIRST) / 100)} USD"
-    upgrade = q["Starter’dan PRO’ya yükselten müşterinin yükseltme ayı komisyonu nedir?"]
-    diff, value = policy.upgrade_commission("Starter", "PRO")
-    assert upgrade["answers"][upgrade["right"]] == f"%{policy.UPGRADE_MONTH} × {usd(diff)} = {usd(value)} USD"
-    after = q["Growth’tan Business’a yükseltmeden sonraki ilk uygun dönem tahsil edildi. Komisyon nedir?"]
-    assert after["answers"][after["right"]] == f"{usd(business * Decimal(policy.UPGRADE_LATER) / 100)} USD"
-    separate = q["HR FLOW müşterisine ayrı ürün olarak Eğitim Platformu Starter satıldı. İlk tahsil edilen dönemin komisyonu nedir?"]
-    assert separate["answers"][separate["right"]].startswith(f"{usd(edu * Decimal(policy.SEPARATE_PRODUCT) / 100)} USD")
-    existing = q["Temsilcinin kazandırmadığı, sistemde zaten kayıtlı bir müşterinin tahsilatında komisyon nedir?"]
-    assert existing["answers"][existing["right"]] == f"%{policy.EXISTING_CUSTOMER}"
+    basis = q["Enterprise paketinin KDV hariç satış fiyatı 1.089,89 USD. Komisyon matrahı nedir?"]
+    assert basis["answers"][basis["right"]] == "999,99 USD"
+    upgrade = q["Starter paketinden Enterprise paketine yükselten müşterinin yükseltme ayı komisyonu nedir?"]
+    assert upgrade["answers"][upgrade["right"]] == f"0,00 USD (%{policy.UPGRADE_MONTH})" and policy.UPGRADE_MONTH == 0
+    after = q["Aynı müşterinin yükseltmeden sonraki ilk uygun dönemi tahsil edildi. Komisyon nedir?"]
+    assert after["answers"][after["right"]] == f"{usd(enterprise * Decimal(policy.UPGRADE_LATER) / 100)} USD"
+    second = q["HR FLOW müşterisine ikinci ürün olarak Eğitim Platformu Starter satıldı. İlk abonelik döneminin komisyonu nedir?"]
+    assert second["answers"][second["right"]] == "0,00 USD (%0)"
+    later = q["Aynı ikinci ürünün ikinci dönemi tahsil edildi. Komisyon nedir?"]
+    assert later["answers"][later["right"]] == f"{usd(edu * Decimal(policy.SECOND_PRODUCT_LATER) / 100)} USD"
     catalog = content.catalog()
-    assert [p["name"] for p in catalog["hr_flow"]] == ["Starter", "Growth", "Business", "PRO"]
+    assert [p["name"] for p in catalog["hr_flow"]] == ["Starter", "Growth", "Business", "Enterprise"]
+    assert [(p["positions"], p["capacity"], p["hr_users"], p["basis_usd"], p["monthly_usd"]) for p in catalog["hr_flow"]] == [
+        (1, 10, 1, "99.99", "108.98"), (2, 100, 3, "249.99", "272.46"), (5, 250, 5, "499.99", "544.94"),
+        (7, 400, 7, "999.99", "1089.89")]
+    assert catalog["payment_cost_percent"] == "8,99" and catalog["vat_percent"] == "20"
+    assert catalog["catalog_version"] == billing_catalog.CATALOG_VERSION
     assert {r["id"]: r["rate"] for r in catalog["rules"]} == {r["id"]: r["rate"] for r in policy.SIMULATION}
     assert catalog["policy_rules"] == list(policy.POLICY_RULES) and catalog["fingerprint"] == policy.fingerprint()
     assert commission_report.POLICY_RULES == policy.POLICY_RULES and commission_report.POLICY_SHORT == policy.POLICY_SHORT
-    ticari = [x for x in content.exam_questions() if x["area"] == "ticari"]
-    gp_diff, gp = policy.upgrade_commission("Growth", "PRO")
-    assert any(x["answers"][x["right"]] == f"{usd(gp)} USD" for x in ticari)
-    # Akademi modülünde bağımsız oran/fiyat tanımı yok
+    ticari = {x["prompt"]: x for x in content.exam_questions() if x["area"] == "ticari"}
+    up = ticari["Growth paketinden Enterprise paketine yükseltme ayında komisyon?"]
+    assert up["answers"][up["right"]] == "0,00 USD"
+    faq = " ".join(a for _, a in catalog["faq"])
+    assert "WhatsApp API modülleri komisyon dışıdır" in faq and "%8,99" in faq and "KDV" in faq
     source = open(content.__file__, encoding="utf-8").read()
-    for literal in ("99.99", "249.99", "999.99", "= 25", "= 5\n", "Enterprise", "%2 ", "rate\": 25"):
+    for literal in ("99.99", "249.99", "999.99", "108.98", '"Enterprise"', '"PRO"', "rate\": 25"):
         assert literal not in source, literal
 
 
@@ -68,18 +77,18 @@ def test_control_change_propagates_automatically(monkeypatch):
     from control import commission_policy as policy
     monkeypatch.setattr(policy, "UPGRADE_MONTH", 3)
     lessons = academy_results.curriculum()["lessons"]
-    assert lessons["komisyon-sifir"]["title"].endswith("%3")
-    assert "%3 (yeni paketin tamamı üzerinden değil)" in " ".join(lessons["komisyon-sifir"]["learn"])
+    assert lessons["komisyon-sifir"]["title"] == "Paket yükseltme: yükseltme ayı %3, sonra %5"
+    assert "Paket yükseltme ayı: %3;" in " ".join(lessons["komisyon-sifir"]["learn"])
     assert {r["id"]: r["rate"] for r in content.catalog()["rules"]}["upgrade_month"] == 3
     from control import commission_report
     assert "%3" in commission_report.POLICY_SHORT
     monkeypatch.undo()
-    assert academy_results.curriculum()["lessons"]["komisyon-sifir"]["title"].endswith("%2")
+    assert academy_results.curriculum()["lessons"]["komisyon-sifir"]["title"] == "Paket yükseltme: yükseltme ayı %0, sonra %5"
 
 
 def test_page_on_disk_matches_control():
     html = open(academy_results.academy_audio.ACADEMY_V9_HTML, encoding="utf-8").read()
-    for stale in ("Enterprise", "projectdemo", "kâr payı (kurgusal", "İkinci ürün · ilk abonelik dönemi"):
+    for stale in ("PRO 999", "projectdemo", "kâr payı (kurgusal", "matrah farkı üzerinden %2", "1079.99", "109.99"):
         assert stale not in html, stale
     assert content.render_page(html) == html  # dosya CONTROL içeriğiyle güncel (idempotent)
 
@@ -121,7 +130,7 @@ def test_served_page_hides_answers_shuffles_per_candidate_and_uses_live_wording(
     assert "ERNASA_ADAY_AKADEMI_V9_'+(window.ERNASA_V9_CONTEXT?.storage_id" in a
     for demo, live in content.LIVE_TEXT:
         assert demo not in a and live in a
-    assert "Enterprise" not in a and "const CATALOG={" in a and '"exam"' not in a
+    assert "Enterprise" in a and "const CATALOG={" in a and '"exam"' not in a
     exam = json.loads(a.split("const EXAM=")[1].split(";\n")[0])
     assert len(exam["questions"]) == 20 and all("right" not in q for q in exam["questions"])
 
@@ -255,3 +264,12 @@ def test_no_module_defines_commission_rates_outside_control_policy():
             if pattern.search(line) and "noqa: rate" not in line:
                 offenders.append(f"{path.name}:{number}: {line.strip()[:120]}")
     assert offenders == []
+
+
+def test_new_contract_template_and_guide_are_generated_from_control():
+    from control import sales_documents
+    for path in sales_documents.SECTIONS:
+        assert path.read_text(encoding="utf-8") == sales_documents.render(path), path.name
+    text = sales_documents.CONTRACT.read_text(encoding="utf-8")
+    assert "| Enterprise | 7 | 400 | 7 | 1.089,89 | 1.307,87 | 999,99 | 250,00 | 50,00 |" in text
+    assert "Paket yükseltme ayı: %0" in text and "PRO" not in text
