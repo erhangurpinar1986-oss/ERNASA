@@ -172,6 +172,19 @@ async def lifespan(_app):
     except Exception:
         print("ERNASA_EMAIL_PROVIDER_DIAGNOSTIC probe_unavailable",flush=True)
     stop = asyncio.Event()
+    selftest = None
+    if os.getenv("ERNASA_ACADEMY_AI_SELFTEST") == "synthetic-20261202":
+        # Akademi V9 canlıya geçiş: gerçek AI servislerinin SENTETİK veriyle tek seferlik doğrulaması
+        # (veritabanına yazmaz, e-posta göndermez; açılışı bekletmez).
+        import academy_ai_selftest
+
+        async def _academy_selftest():
+            try:
+                result = await asyncio.to_thread(academy_ai_selftest.run)
+            except Exception as error:
+                result = {"error": type(error).__name__}
+            print("ERNASA_ACADEMY_AI_SELFTEST " + json.dumps(result, ensure_ascii=True, sort_keys=True), flush=True)
+        selftest = asyncio.create_task(_academy_selftest())
     with render_gateway.start_control() as control_server:
         _app.state.control_server = control_server
         workers = [

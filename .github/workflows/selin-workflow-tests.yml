@@ -69,7 +69,7 @@ jobs:
           tests/test_candidate_contact_edit.py tests/test_candidate_contact_edit_browser.py
           tests/test_academy_results.py tests/test_academy_results_browser.py
           tests/test_academy_assignments.py tests/test_academy_audio.py tests/test_academy_video.py
-          tests/test_academy_v9_integration.py
+          tests/test_academy_v9_integration.py tests/test_academy_ai_selftest.py
           tests/test_hr_flow_cancellation.py tests/test_hr_flow_cancellation_browser.py
           tests/test_control_hr_recipients.py
       - run: node --check frontend/ats_suite.js

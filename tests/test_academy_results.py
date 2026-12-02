@@ -475,3 +475,23 @@ def test_heartbeat_quota_and_limits(academy, monkeypatch):
     assert ok.status_code == 200
     role = report(client, ref).json()["roleplay"][0]
     assert role["question"] == academy_results.role_question(0, 1)
+
+
+def test_retention_hides_and_purges_recordings_after_30_days(academy):
+    client = academy
+    token, ref = assign(client)
+    client.post(f"/api/egitim/{token}/ses", headers=ORIGIN, files={"audio": ("a.webm", WEBM, "audio/webm")},
+                data={"module_id": "demo", "consent": "yes", "duration_seconds": "20"})
+    media = next(a for a in report(client, ref).json()["activities"] if a["id"] == "audio_presentation")["media"]
+    from datetime import datetime, timedelta, timezone
+    old = (datetime.now(timezone.utc) - timedelta(days=31)).isoformat()
+    with closing(database.get_connection()) as db:
+        db.cursor().execute("UPDATE ernasa_training_audio SET submitted_at=?", (old,))
+        db.commit()
+    assert next(a for a in report(client, ref).json()["activities"] if a["id"] == "audio_presentation")["media"] is None
+    assert client.get(media["play_url"], headers={"X-Company": "1001"}).status_code == 404
+    academy_audio.initialize_schema()  # açılıştaki saklama temizliği
+    with closing(database.get_connection()) as db:
+        c = db.cursor()
+        c.execute("SELECT COUNT(*) AS n FROM ernasa_training_audio")
+        assert c.fetchone()["n"] == 0
