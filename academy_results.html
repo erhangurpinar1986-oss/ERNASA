@@ -36,6 +36,10 @@ a.btnlink{display:inline-block;border:1px solid #133d66;border-radius:8px;paddin
 <main id="report" hidden>
 <section aria-labelledby="h-general"><h2 id="h-general">Genel bilgiler</h2><div class="stats" id="stats"></div><div id="generalNotes"></div>
 <div class="table-wrap"><table><tbody id="generalTable"></tbody></table></div></section>
+<section aria-labelledby="h-competency"><h2 id="h-competency">Yetkinlik alanları ve genel yeterlilik sınavı</h2>
+<p class="note">Beş alan ayrı raporlanır; birleşik bir karar puanı üretilmez. Sınav sonucu otomatik işe alım veya ret kararı değildir.</p>
+<div class="table-wrap"><table><thead><tr><th>Alan</th><th>Ders sorusu</th><th>İlk deneme</th><th>Nihai</th><th>Yeterlilik sınavı</th><th>Ek kanıt</th></tr></thead>
+<tbody id="competencies"></tbody></table></div><div id="exam"></div></section>
 <section aria-labelledby="h-activities"><h2 id="h-activities">Faaliyetler ve sunum durumları</h2><div class="table-wrap"><table>
 <thead><tr><th>Faaliyet</th><th>Durum</th><th>Ayrıntı</th></tr></thead><tbody id="activities"></tbody></table></div>
 <h3>Ders bazlı başarı</h3><div class="table-wrap"><table><thead><tr><th>Ders</th><th>Soru</th><th>İlk deneme doğru</th><th>Nihai doğru</th><th>Yazılı uygulama</th><th>Durum</th></tr></thead>
@@ -87,10 +91,21 @@ function draw(){
  if(g.legacy_lessons_without_history)notes.push(h('p',{class:'warn',text:g.legacy_lessons_without_history+' ders katılımcı tarafından tamamlandı olarak işaretlenmiş, ancak soru ve uygulama geçmişi mevcut değil (eski kayıt). Bu dersler doğrulanmış tamamlama sayılmadı.'}));
  if(d.missing.length)notes.push(h('p',{class:'err'},h('b',{text:'Eksik faaliyetler: '}),d.missing.slice(0,25).join(' · ')+(d.missing.length>25?' … (+'+(d.missing.length-25)+')':'')));
  if(r&&r.snapshot&&r.snapshot.unsent_recordings&&r.snapshot.unsent_recordings.length)notes.push(h('p',{class:'warn',text:'Aday sonuçlandırırken sunucuya gönderilmemiş kayıt bildirdi: '+r.snapshot.unsent_recordings.join(', ')}));
- $('generalNotes').replaceChildren(...notes);
  $('generalTable').replaceChildren(...[['Aday',g.candidate],['Atanan eğitim programı',g.program_title],['Eğitim başlangıcı',when(g.started_at)],['Eğitim bitişi / sonuçlandırma',when(g.ended_at)],
   ['Rapor durumu',r?(r.status==='finalized'?'Sonuçlandırıldı · '+when(r.finalized_at):'Yeniden açıldı (İK talebi)'):'Aday henüz sonuçlandırmadı'],
-  ['Genel değerlendirme',d.ai&&d.ai.summary?d.ai.summary:'Yapay zekâ değerlendirmesi henüz yok.'],['Genel sınav',g.general_exam]].map(([k,v])=>row([h('b',{text:k}),v])));
+  ['Genel değerlendirme',d.ai&&d.ai.summary?d.ai.summary:'Yapay zekâ değerlendirmesi henüz yok.'],['Genel yeterlilik sınavı',g.general_exam],
+  ['Final sunumu şartı',g.presentation_requirement_met?'Karşılandı (yazılı, sesli veya görüntülü sunumdan biri gönderildi)':'Karşılanmadı']].map(([k,v])=>row([h('b',{text:k}),v])));
+ if(g.previous_content_attempts)notes.push(h('p',{class:'warn',text:g.previous_content_attempts+' deneme, içeriği sonradan güncellenen sorulara aittir; güncel başarı oranlarına dahil edilmedi.'}));
+ $('generalNotes').replaceChildren(...notes);
+ $('competencies').replaceChildren(...(d.competencies||[]).map(c=>row([h('b',{text:c.label}),c.answered+' / '+c.questions,pct(c.first_rate),pct(c.final_rate),
+  c.exam_percent==null?'Yapılmadı':'%'+c.exam_percent+' ('+c.exam_correct+')',(c.evidence||[]).join(' · ')||'—'])));
+ const ex=d.exam,examBox=[];
+ if(ex){examBox.push(h('p',{},h('b',{text:'Sınav sonucu: '}),'%'+ex.overall_percent+' ('+ex.correct+'/'+ex.total+') · '+(ex.criteria_met?'Yeterlilik ölçütü karşılandı':'Yeterlilik ölçütü karşılanmadı')+' · Ölçüt: '+ex.criteria+' · Gönderim: '+when(ex.submitted_at)+' · Süre: '+dur(ex.duration_seconds)+' · Boş: '+ex.unanswered));
+  const det=h('details',{},h('summary',{text:'Sınav soruları ve cevapları ('+ex.questions.length+')'}));
+  for(const q of ex.questions)det.append(h('p',{class:'attempt'},(q.is_correct?'✓ Doğru · ':'✗ Yanlış · ')+q.prompt+' — Seçilen: '+(q.selected_text||'Boş')+(q.is_correct?'':' · Doğru: '+q.correct_text)));
+  examBox.push(det);}
+ else examBox.push(h('p',{class:'warn',text:'Genel yeterlilik sınavı yapılmadı.'}));
+ $('exam').replaceChildren(...examBox);
  $('activities').replaceChildren(...d.activities.map(a=>row([a.label,pill(a.status,a.status_label),a.detail||(a.media?'Gönderim '+when(a.media.submitted_at)+' · '+dur(a.media.duration_seconds):(a.submitted_at?'Gönderim '+when(a.submitted_at):(a.status==='not_applicable'?'Bu eğitimde görüntülü sunum açık değil.':'Kayıt yok')))])));
  $('lessons').replaceChildren(...d.lessons.map(l=>row([l.title,String(l.questions),l.answered?l.first_correct+'/'+l.questions:'—',l.answered?l.final_correct+'/'+l.questions:'—',l.practice_text?'Var':(l.practice_legacy_text?'Yalnız cihazda (eski)':'Yok'),
   h('span',{},pill(l.status,l.status_label),l.legacy_without_history?h('small',{text:' eski kayıt · geçmiş yok'}):null)])));

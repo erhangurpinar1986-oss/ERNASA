@@ -64,12 +64,17 @@ def test_candidate_flow_and_hr_report_in_browser(academy):
         page.wait_for_function("() => document.getElementById('homeScreen')?.classList.contains('show')")
         # Ders: önce yanlış, sonra doğru cevap (mevcut yeniden cevaplama davranışı)
         page.locator('[data-screen="lessons"]').first.click()
+        # Doğru cevap sayfada yok; seçenekler adaya özel sırayla gösterilir, değerlendirme sunucuda yapılır
+        assert page.evaluate("LESSONS.every(l=>l.questions.every(q=>q.right===undefined&&q.why===undefined&&Array.isArray(q.order)))")
+        assert page.evaluate("EXAM.questions.every(q=>q.right===undefined)")
+        assert page.evaluate("Object.keys(localStorage).every(k=>!k.includes(window.ERNASA_V9_CONTEXT.token))")
         page.locator(f'[data-answer="0:{wrong}"]').click()
-        assert "Bu yanıt doğru değil" in page.locator("#feed-0").inner_text()
+        page.wait_for_function("() => document.getElementById('feed-0').textContent.includes('Bu yanıt doğru değil')")
         page.locator(f'[data-answer="0:{right}"]').click()
-        assert "Doğru yanıt" in page.locator("#feed-0").inner_text()
+        page.wait_for_function("() => document.getElementById('feed-0').textContent.includes('Doğru yanıt')")
         for qi, question in enumerate(lesson["questions"][1:], start=1):
             page.locator(f'[data-answer="{qi}:{question["right"]}"]').click()
+            page.wait_for_function(f"() => document.getElementById('feed-{qi}').textContent.includes('Doğru yanıt')")
         page.fill("#practiceAnswer", "İK müdürüne önce ihtiyacını sorarım; ERNASA İK karar desteği verir, kararı insan verir.")
         page.click("#finishLesson")
         assert _wait(lambda: _count("SELECT COUNT(*) AS n FROM ernasa_training_answer_attempts") == len(lesson["questions"]) + 1)
@@ -113,6 +118,8 @@ def test_candidate_flow_and_hr_report_in_browser(academy):
                                timeout=15000)
         message = page.locator("#v9FinalizeMessage").inner_text()
         assert "Eksik olarak raporlanan" in message and "Ürün sunumu" in message  # demo dersi tamamlanmadı
+        assert "Final sunumu" not in message  # sesli/yazılı sunum gönderildi
+        assert "✓ Eğitim sonuçlandırıldı" in page.locator("#v9FinalizeState").inner_text()
         page.screenshot(path=str(SHOTS / "akademi_sonuclandir_desktop.png"), full_page=False)
         assert _count("SELECT COUNT(*) AS n FROM ernasa_training_results") == 1
         assert errors == []
@@ -128,7 +135,9 @@ def test_candidate_flow_and_hr_report_in_browser(academy):
             text = view.inner_text("main")
             for expected in (NAME, "Genel bilgiler", "Sunum ve kayıt merkezi", "Soru ve cevap detayları",
                              "İK karar merkezi", "Yapay zekâ değerlendirmesi", "Değerlendirme kuyrukta",
-                             "Görüntülü sunum", "Sunum yapılmadı veya sunucuya gönderilmedi"):
+                             "Görüntülü sunum", "Sunum yapılmadı veya sunucuya gönderilmedi",
+                             "Yetkinlik alanları ve genel yeterlilik sınavı", "Ticari kurallar",
+                             "Genel yeterlilik sınavı yapılmadı", "Final sunumu şartı"):
                 assert expected in text, expected
             assert view.locator("audio[src*='/api/egitim/ik/kayitlar/ses/']").count() == 1
             assert view.get_by_text("Ses kaydını indir").count() == 1

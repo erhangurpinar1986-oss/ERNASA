@@ -43,3 +43,21 @@ Bu sürüm **kurucu onayı olmadan canlıya alınmaz.** Render `ERNASA` servisin
 | `ERNASA_TRAINING_MEDIA_QUOTA_MB` | 350 | Toplam eğitim ses/video kotası |
 | `ERNASA_TRAINING_EVAL_MODEL` | gpt-5 | Eğitim değerlendirme modeli |
 | `ERNASA_TRANSCRIBE_MODEL` | whisper-1 | Konuşma dökümü modeli (25 MB üzeri kayıtlar dökülmez) |
+
+## 6. Son kalite kontrolü (02.12.2026) eklemeleri
+
+* **Ticari kurallar (Akademi içeriği):** yeni müşteri ilk uygun dönem %25, devam %5 · paket yükseltme ayı %0,
+  sonrası %5 · ikinci ürün ilk dönem %0, sonrası %5 · yeniden abonelik %5 · WhatsApp API modülleri komisyon dışı.
+  Rakamlar `academy_content_v9.py` üzerinden merkezi katalogdan (`control/billing_catalog.py`) üretilir; "PRO"
+  kodu adaya "Enterprise" olarak gösterilir. **CONTROL ödeme motoru değiştirilmedi** — çelişkiler
+  `academy_content_v9.CATALOG_CONFLICTS` içinde listelenir ve kurucu kararı bekler.
+* **Ölçme:** doğru cevap ve gerekçe sayfaya gönderilmez; seçenek sırası adaya özel (belirteçten türetilmiş,
+  kararlı) karıştırılır; `/v9/deneme` sunucuda değerlendirir. 22 + 7 tekrarlayan soru derse özgü vaka
+  sorularıyla değiştirildi. 20 soruluk, tek denemelik genel yeterlilik sınavı (`/v9/sinav`) ve beş yetkinlik
+  alanı İK raporunda ve PDF'te ayrı gösterilir. İçeriği değişen soruların eski denemeleri güncel orana sayılmaz.
+* **Güvenilirlik:** kuyruk kaydı yalnız sunucu onayıyla silinir; 4xx kayıtlar görünür "kabul edilmeyen" listesinde
+  kalır; sayı sınırıyla silme yok; ilerleme sunucuda kilitli birleşimle kaydedilir (eski sekme yenisini silemez);
+  tarayıcı deposunda belirteç yerine türetilmiş kimlik (eski anahtar taşınır); depolama hatası uyarısı;
+  gönderilmemiş onaylı ses/video IndexedDB'de; durum kontrolü başarısızsa sonuçlandırma durur; sonuçlandırmadan
+  sonra yeni cevap/faaliyet/sınav kabul edilmez.
+* **Veritabanı:** yalnız `ernasa_training_exam_results` tablosu eklenir (`002_exam_results.up.sql`).

@@ -33,6 +33,7 @@ from pydantic import BaseModel, ConfigDict, Field
 
 import academy_assignments
 import academy_audio
+import academy_content_v9 as content
 import control_integration as portal_access
 import ernasa_training
 import database
@@ -130,6 +131,10 @@ def _ddl():
             note TEXT, payload_json TEXT, created_at TEXT NOT NULL)""",
         """CREATE INDEX IF NOT EXISTS ernasa_training_reviews_owner
             ON ernasa_training_reviews(token_hash, created_at)""",
+        """CREATE TABLE IF NOT EXISTS ernasa_training_exam_results (
+            token_hash TEXT PRIMARY KEY REFERENCES ernasa_training_invites(token_hash),
+            content_version INTEGER NOT NULL, answers_json TEXT NOT NULL, result_json TEXT NOT NULL,
+            duration_seconds INTEGER, submitted_at TEXT NOT NULL)""",
     )
 
 
@@ -168,6 +173,7 @@ def curriculum():
     marker = "const LESSONS="
     start = html.index(marker) + len(marker)
     lessons, _ = json.JSONDecoder().raw_decode(html[start:])
+    content.apply(lessons)  # merkezi ticari kurallar ve vaka soruları (idempotent)
     by_id = {lesson["id"]: lesson for lesson in lessons}
     roles = []
     block_start = html.index("const ROLE_SCENARIOS=[")
@@ -179,7 +185,9 @@ def curriculum():
     phases = {}
     for key, name in re.findall(r"(\w+):\{name:'([^']*)'", html[html.index("const PHASES="):][:2000]):
         phases[key] = name
-    return {"lessons": by_id, "order": [lesson["id"] for lesson in lessons], "roles": roles, "phases": phases}
+    exam = content.exam_questions()
+    return {"lessons": by_id, "order": [lesson["id"] for lesson in lessons], "roles": roles, "phases": phases,
+            "exam": exam, "exam_by_id": {q["id"]: q for q in exam}}
 
 
 def lesson_questions(module_id):
@@ -288,9 +296,11 @@ def record_attempts(token: str, body: AttemptBatch, request: Request):
     digest, assignment = _candidate(request, token)
     modules = set(assignment["module_ids"])
     saved = 0
+    results = []
     moment = stamp()
     with closing(get_connection()) as db:
         c = db.cursor()
+        _not_finalized(c, digest)
         if _count(c, "ernasa_training_answer_attempts", digest) + len(body.attempts) > MAX_ATTEMPTS_PER_TOKEN:
             raise HTTPException(429, "Bu eğitim için deneme kaydı sınırına ulaşıldı.")
         for item in body.attempts:
@@ -313,9 +323,108 @@ def record_attempts(token: str, body: AttemptBatch, request: Request):
                  question["answers"][item.selected_index], right, question["answers"][right],
                  int(item.selected_index == right), item.response_ms, (item.client_answered_at or "")[:40] or None, moment))
             saved += max(c.rowcount, 0)
+            # Doğruluk yalnızca sunucuda hesaplanır; sayfada doğru cevap bulunmaz.
+            results.append({"client_event_id": item.client_event_id, "module_id": item.module_id,
+                            "question_index": item.question_index, "is_correct": item.selected_index == right,
+                            "why": question.get("why", "")})
         _touch(c, digest, moment)
         db.commit()
-    return {"saved": saved, "received": len(body.attempts)}
+    return {"saved": saved, "received": len(body.attempts), "results": results}
+
+
+def _not_finalized(cursor, digest):
+    cursor.execute("SELECT status FROM ernasa_training_results WHERE token_hash=?", (digest,))
+    row = cursor.fetchone()
+    if row and row["status"] == "finalized":
+        raise HTTPException(409, "Eğitimin sonuçlandırıldı; yeni kayıt eklenemez.")
+
+
+class ExamIn(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+    answers: dict[str, int] = Field(default_factory=dict, max_length=60)
+    duration_seconds: int | None = Field(default=None, ge=0, le=24 * 3600)
+
+
+def grade_exam(answers):
+    """Genel yeterlilik sınavını sunucuda puanlar; alan bazlı sonuç döndürür (işe alım kararı değildir)."""
+    bank = curriculum()["exam"]
+    rows, areas = [], {}
+    for q in bank:
+        selected = answers.get(q["id"])
+        ok = selected == q["right"]
+        rows.append({"id": q["id"], "area": q["area"], "prompt": q["prompt"], "options": q["answers"],
+                     "selected_index": selected, "selected_text": None if selected is None else q["answers"][selected],
+                     "correct_index": q["right"], "correct_text": q["answers"][q["right"]], "is_correct": ok})
+        bucket = areas.setdefault(q["area"], {"area": q["area"], "label": content.AREA_LABELS[q["area"]],
+                                              "correct": 0, "total": 0})
+        bucket["total"] += 1
+        bucket["correct"] += int(ok)
+    for bucket in areas.values():
+        bucket["percent"] = round(100 * bucket["correct"] / bucket["total"])
+    correct = sum(1 for r in rows if r["is_correct"])
+    overall = round(100 * correct / len(rows)) if rows else 0
+    area_list = [areas[a] for a, _ in content.EXAM_AREAS if a in areas]
+    return {"correct": correct, "total": len(rows), "overall_percent": overall, "areas": area_list,
+            "unanswered": sum(1 for r in rows if r["selected_index"] is None),
+            "criteria_met": overall >= content.EXAM_PASS_OVERALL and all(a["percent"] >= content.EXAM_PASS_AREA for a in area_list),
+            "criteria": f"Genel puan en az %{content.EXAM_PASS_OVERALL} ve her alanda en az %{content.EXAM_PASS_AREA}",
+            "questions": rows}
+
+
+def exam_summary(result):
+    if not result:
+        return None
+    return {k: result[k] for k in ("correct", "total", "overall_percent", "areas", "unanswered", "criteria_met",
+                                   "criteria", "submitted_at", "duration_seconds") if k in result}
+
+
+def _exam(cursor, digest):
+    cursor.execute("SELECT result_json,submitted_at,duration_seconds FROM ernasa_training_exam_results WHERE token_hash=?",
+                   (digest,))
+    row = cursor.fetchone()
+    if not row:
+        return None
+    result = json.loads(row["result_json"])
+    result["submitted_at"] = row["submitted_at"]
+    result["duration_seconds"] = row["duration_seconds"]
+    return result
+
+
+@router.get("/api/egitim/{token}/v9/sinav")
+def exam_status(token: str, request: Request):
+    digest, _ = _candidate(request, token, write=False)
+    with closing(get_connection()) as db:
+        c = db.cursor()
+        result = _exam(c, digest)
+        row = _result_row(c, digest)
+    return {"result": exam_summary(result), "finalized": bool(row and row["status"] == "finalized"),
+            "question_count": len(curriculum()["exam"])}
+
+
+@router.post("/api/egitim/{token}/v9/sinav")
+def submit_exam(token: str, body: ExamIn, request: Request):
+    """Tek denemelik genel yeterlilik sınavı. Cevaplar sunucuda puanlanır; ikinci gönderim reddedilir."""
+    digest, _ = _candidate(request, token)
+    bank = curriculum()["exam_by_id"]
+    for key, value in body.answers.items():
+        if key not in bank or not 0 <= value < len(bank[key]["answers"]):
+            raise HTTPException(422, "Sınav cevabı geçersiz.")
+    result = grade_exam(body.answers)
+    moment = stamp()
+    with closing(get_connection()) as db:
+        c = db.cursor()
+        _not_finalized(c, digest)
+        c.execute("""INSERT INTO ernasa_training_exam_results
+            (token_hash,content_version,answers_json,result_json,duration_seconds,submitted_at)
+            VALUES(?,?,?,?,?,?) ON CONFLICT(token_hash) DO NOTHING""",
+            (digest, content.CONTENT_VERSION, json.dumps(body.answers), json.dumps(result, ensure_ascii=False),
+             body.duration_seconds, moment))
+        if c.rowcount != 1:
+            db.rollback()
+            raise HTTPException(409, "Genel yeterlilik sınavı daha önce tamamlandı; ikinci deneme yapılamaz.")
+        _touch(c, digest, moment)
+        db.commit()
+    return exam_summary(result | {"submitted_at": moment, "duration_seconds": body.duration_seconds})
 
 
 @router.post("/api/egitim/{token}/v9/faaliyet")
@@ -327,6 +436,7 @@ def record_events(token: str, body: EventBatch, request: Request):
     saved = 0
     with closing(get_connection()) as db:
         c = db.cursor()
+        _not_finalized(c, digest)
         if _count(c, "ernasa_training_activity_events", digest) + len(body.events) > MAX_EVENTS_PER_TOKEN:
             raise HTTPException(429, "Bu eğitim için faaliyet kaydı sınırına ulaşıldı.")
         for item in body.events:
@@ -418,6 +528,7 @@ def _load(cursor, digest):
             item["activity_id"] = item["activity_id"] or ("audio_presentation" if kind == "ses" else "video_presentation")
             item["legacy"] = not extra
             media.append(item)
+    base["exam"] = _exam(cursor, digest)
     return base, attempts, events, media, list(meta.values())
 
 
@@ -436,12 +547,13 @@ def _question_rows(modules, attempts):
     """Her soru için deneme geçmişi; ilk ve son deneme sonucu ayrı."""
     by_question = {}
     for attempt in attempts:
-        by_question.setdefault((attempt["module_id"], attempt["question_index"]), []).append(attempt)
+        # İçerik güncellenen sorularda önceki sürümün denemeleri yeni soruya sayılmaz.
+        by_question.setdefault((attempt["module_id"], attempt["question_index"], attempt["question_text"]), []).append(attempt)
     rows = []
     lessons = curriculum()["lessons"]
     for module in modules:
         for index, question in enumerate(lessons.get(module, {}).get("questions", [])):
-            history = by_question.get((module, index), [])
+            history = by_question.get((module, index, question["prompt"]), [])
             rows.append({
                 "module_id": module, "lesson_title": lessons[module]["title"], "question_index": index,
                 "question_text": question["prompt"], "options": question["answers"],
@@ -571,6 +683,9 @@ def build_snapshot(base, attempts, events, media, results_row=None, reviews=()):
     for item in lessons:
         item["status_label"] = STATUS_LABELS[item["status"]]
 
+    presentation_ids = ("written_presentation", "audio_presentation", "video_presentation")
+    presentation_met = any(a["id"] in presentation_ids and a["status"] in ("submitted", "awaiting_review", "reviewed", "completed")
+                           for a in activities)
     answered = [q for q in questions if q["attempt_count"]]
     total_q = len(questions)
     first_ok = sum(1 for q in answered if q["first_correct"])
@@ -578,7 +693,15 @@ def build_snapshot(base, attempts, events, media, results_row=None, reviews=()):
     verified_lessons = sum(1 for l in lessons if l["verified_complete"])
     legacy_lessons = sum(1 for l in lessons if l["legacy_without_history"])
     missing = [l["title"] for l in lessons if not l["verified_complete"]]
-    missing += [a["label"] for a in activities if a["status"] in ("not_started", "started", "abandoned")]
+    missing += [a["label"] for a in activities
+                if a["id"] not in presentation_ids and a["status"] in ("not_started", "started", "abandoned")]
+    if not presentation_met:
+        missing.append("Final sunumu (yazılı, sesli veya görüntülü — biri yeterli)")
+    exam = base.get("exam")
+    if not exam:
+        missing.append("Genel yeterlilik sınavı")
+    current = {(q["module_id"], q["question_index"], q["question_text"]) for q in questions}
+    previous_content = sum(1 for a in attempts if (a["module_id"], a["question_index"], a["question_text"]) not in current)
     times = [a["answered_at"] for a in attempts] + [e["created_at"] for e in events] + [m["submitted_at"] for m in media]
     return {
         "candidate": base["recipient"], "program_id": base["program_id"],
@@ -598,9 +721,41 @@ def build_snapshot(base, attempts, events, media, results_row=None, reviews=()):
         "attempts_total": len(attempts),
         "history_available": bool(attempts or events),
         "lessons": lessons, "activities": activities, "missing": missing,
-        "general_exam": "Bu programda ayrı bir genel eğitim sınavı bulunmuyor; ders sonu testleri soru geçmişinde yer alır.",
+        "general_exam": (f"Genel yeterlilik sınavı: %{exam['overall_percent']} ({exam['correct']}/{exam['total']}) · "
+                         + ("yeterlilik ölçütü karşılandı" if exam["criteria_met"] else "yeterlilik ölçütü karşılanmadı")
+                         + " (otomatik karar değildir)") if exam else "Genel yeterlilik sınavı yapılmadı.",
+        "exam": exam, "presentation_requirement_met": presentation_met,
+        "competencies": competencies(questions, exam, activities, len(role_answers), presentation_met),
+        "previous_content_attempts": previous_content, "content_version": content.CONTENT_VERSION,
         "computed_at": stamp(),
     }
+
+
+def competencies(questions, exam, activities, role_count, presentation_met):
+    """Beş yetkinlik alanı ayrı raporlanır: ders soruları (ilk/nihai), sınav alan puanı ve faaliyet kanıtı.
+    Tek bir birleşik karar puanı üretilmez."""
+    out = []
+    exam_areas = {a["area"]: a for a in (exam or {}).get("areas", [])}
+    for area, label in content.EXAM_AREAS:
+        qs = [q for q in questions if content.AREA_OF_LESSON.get(q["module_id"]) == area]
+        answered = [q for q in qs if q["attempt_count"]]
+        first = sum(1 for q in answered if q["first_correct"])
+        final = sum(1 for q in answered if q["last_correct"])
+        evidence = []
+        if area == "iletisim":
+            evidence.append(f"Satış provası yanıtı: {role_count}")
+        if area == "sunum":
+            evidence.append("Final sunumu gönderildi" if presentation_met else "Final sunumu gönderilmedi")
+        if area == "uygulama":
+            evidence += [f"{a['label']}: {a['status_label']}" for a in activities if a["id"] in ("iklab", "saleslab")]
+        ex = exam_areas.get(area)
+        out.append({"area": area, "label": label, "questions": len(qs), "answered": len(answered),
+                    "first_rate": round(100 * first / len(answered), 1) if answered else None,
+                    "final_rate": round(100 * final / len(answered), 1) if answered else None,
+                    "exam_percent": ex["percent"] if ex else None,
+                    "exam_correct": f"{ex['correct']}/{ex['total']}" if ex else None,
+                    "evidence": evidence})
+    return out
 
 
 def _reviews(cursor, digest):
@@ -630,7 +785,8 @@ def candidate_status(token: str, request: Request):
             "first_attempt_rate": snapshot["first_attempt_rate"], "final_rate": snapshot["final_rate"],
             "activities": [{"id": a["id"], "label": a["label"], "status": a["status"],
                             "status_label": a["status_label"]} for a in snapshot["activities"]],
-            "missing": snapshot["missing"]}
+            "missing": snapshot["missing"], "exam": exam_summary(snapshot["exam"]),
+            "presentation_requirement_met": snapshot["presentation_requirement_met"]}
 
 
 class FinalizeIn(BaseModel):
@@ -704,7 +860,8 @@ def _candidate_summary(snapshot):
             "first_attempt_rate": snapshot["first_attempt_rate"], "final_rate": snapshot["final_rate"],
             "completed": [a["label"] for a in snapshot["activities"]
                           if a["status"] in ("completed", "submitted", "awaiting_review", "reviewed")],
-            "missing": snapshot["missing"], "legacy_lessons_without_history": snapshot["legacy_lessons_without_history"]}
+            "missing": snapshot["missing"], "legacy_lessons_without_history": snapshot["legacy_lessons_without_history"],
+            "exam": exam_summary(snapshot.get("exam"))}
 
 
 # --------------------------------------------------------------------------- İK yetkisi
@@ -765,7 +922,9 @@ def report_data(cursor, digest):
             "candidate", "program_title", "assigned_at", "expires_at", "started_at", "ended_at", "active_seconds",
             "assigned_lessons", "verified_lessons", "self_reported_lessons", "legacy_lessons_without_history",
             "progress_percent", "questions_total", "questions_answered", "first_attempt_rate", "final_rate",
-            "first_attempt_correct", "final_correct", "attempts_total", "history_available", "general_exam")},
+            "first_attempt_correct", "final_correct", "attempts_total", "history_available", "general_exam",
+            "previous_content_attempts", "presentation_requirement_met")},
+        "exam": live["exam"], "competencies": live["competencies"],
         "email": base["email"],
         "lessons": live["lessons"], "questions": questions, "activities": live["activities"],
         "missing": live["missing"],
@@ -910,7 +1069,7 @@ class Erase(BaseModel):
     confirm: str
 
 
-ERASE_TABLES = ("ernasa_training_answer_attempts", "ernasa_training_activity_events", "ernasa_training_media_meta",
+ERASE_TABLES = ("ernasa_training_exam_results", "ernasa_training_answer_attempts", "ernasa_training_activity_events", "ernasa_training_media_meta",
                 "ernasa_training_results", "ernasa_training_reviews", "ernasa_training_audio", "ernasa_training_video",
                 "ernasa_training_media_context", "ernasa_training_v9_progress")
 
@@ -1003,6 +1162,13 @@ def evidence_sources(base, attempts, events, media):
             sources["S2"] = "İlk denemede yanlış cevaplanan sorular:\n" + "\n".join(
                 f"- {q['lesson_title']}: {q['question_text']} (ilk seçilen: {q['attempts'][0]['selected_text']}; "
                 f"doğru: {q['correct_text']}; deneme sayısı: {q['attempt_count']})" for q in wrong[:40])
+    exam = snapshot.get("exam")
+    if exam:
+        lines = [f"Genel yeterlilik sınavı (tek deneme): {exam['correct']}/{exam['total']} doğru, genel %{exam['overall_percent']}."]
+        lines += [f"{a['label']}: {a['correct']}/{a['total']} doğru (%{a['percent']})." for a in exam["areas"]]
+        lines += [f"Yanlış: {q['prompt']} (seçilen: {q['selected_text'] or 'boş'}; doğru: {q['correct_text']})"
+                  for q in exam["questions"] if not q["is_correct"]][:20]
+        sources["E"] = "\n".join(lines)
     lessons = curriculum()["lessons"]
     for lesson in snapshot["lessons"]:
         if lesson["practice_text"]:
@@ -1312,6 +1478,23 @@ def build_pdf(data, origin, generated_by=None):
         story.append(p(f"Not: {g['legacy_lessons_without_history']} ders katılımcı tarafından tamamlandı olarak "
                        "işaretlenmiş ancak bu derslerin soru ve uygulama geçmişi mevcut değil (eski kayıt). "
                        "Bu dersler doğrulanmış tamamlama sayılmamıştır.", small))
+    competency_rows = data.get("competencies") or []
+    story += [Spacer(1, 8), p("Yetkinlik alanları (ayrı raporlanır; birleşik karar puanı değildir)", head),
+              table([["Alan", "Ders sorusu (yanıtlanan)", "İlk deneme", "Nihai", "Yeterlilik sınavı", "Ek kanıt"]] +
+                    [[c["label"], f"{c['answered']}/{c['questions']}",
+                      "—" if c["first_rate"] is None else f"%{c['first_rate']}",
+                      "—" if c["final_rate"] is None else f"%{c['final_rate']}",
+                      "Yapılmadı" if c["exam_percent"] is None else f"%{c['exam_percent']} ({c['exam_correct']})",
+                      " · ".join(c["evidence"]) or "—"] for c in competency_rows],
+                    [w * 0.2, w * 0.15, w * 0.11, w * 0.1, w * 0.17, w * 0.27]),
+              p(g.get("general_exam") or "Genel yeterlilik sınavı yapılmadı.", small)]
+    exam = data.get("exam")
+    if exam:
+        story.append(p(f"Yeterlilik ölçütü: {exam['criteria']}. Gönderim: {_fmt(exam.get('submitted_at'))} · "
+                       f"Süre: {_duration(exam.get('duration_seconds'))} · Boş bırakılan: {exam['unanswered']}", small))
+    if g.get("previous_content_attempts"):
+        story.append(p(f"Not: {g['previous_content_attempts']} deneme, içeriği sonradan güncellenen sorulara aittir ve "
+                       "güncel soru başarı oranlarına dahil edilmemiştir.", small))
     story += [Spacer(1, 8), p("Ders bazlı başarı tablosu", head),
               table([["Ders", "Soru", "İlk deneme doğru", "Nihai doğru", "Yazılı uygulama", "Durum"]] +
                     [[l["title"], l["questions"], l["first_correct"], l["final_correct"],
@@ -1377,6 +1560,12 @@ def build_pdf(data, origin, generated_by=None):
                             [f"Seçenekler: {options}"], [f"Doğru cevap: {q['correct_text']}"], [history]],
                            [w], header=False))
         story.append(Spacer(1, 4))
+    if exam:
+        story += [Spacer(1, 6), p("Genel yeterlilik sınavı — soru bazında", head),
+                  table([["Alan", "Soru", "Seçilen", "Doğru cevap", "Sonuç"]] +
+                        [[content.AREA_LABELS.get(q["area"], q["area"]), q["prompt"], q["selected_text"] or "Boş",
+                          q["correct_text"], "Doğru" if q["is_correct"] else "Yanlış"] for q in exam["questions"]],
+                        [w * 0.14, w * 0.34, w * 0.2, w * 0.2, w * 0.12])]
     story.append(p(f"Rapor {report_no} · {data['notice']}", small))
 
     def footer(canvas, doc):

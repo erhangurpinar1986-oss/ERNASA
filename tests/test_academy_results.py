@@ -149,14 +149,15 @@ def test_progress_survives_refresh_and_old_clients(academy):
                                    "notes": {"ernasa": "Uygulama yanıtım"}, "wrong": {"ernasa": 2},
                                    "labs": {"ik": 4, "customer": True, "approval": "pending"}, "role_replies": 3})
     assert saved.status_code == 200, saved.text
-    old_client = client.post(url, json={"done": {"ernasa": True, "kurulus": True}, "answers": {"ernasa": {"0": 1}}})
+    old_client = client.post(url, json={"done": {"kurulus": True}, "answers": {"kurulus": {"0": 1}}})
     assert old_client.status_code == 200
     state = client.get(url).json()
-    assert state["done"] == {"ernasa": True, "kurulus": True}
+    assert state["done"] == {"ernasa": True, "kurulus": True}  # eski istemci tamamlanan dersi silemez
+    assert state["answers"] == {"ernasa": {"0": 1}, "kurulus": {"0": 1}}
     assert state["notes"] == {"ernasa": "Uygulama yanıtım"} and state["labs"]["ik"] == 4 and state["role_replies"] == 3
     assert client.post(url, json={"labs": {"hack": 1}}).status_code == 422
     html = client.get("/egitim/" + token).text
-    assert "v9ProgressPayload()" in html and "saved.notes" in html and "v9Finalize" in html
+    assert "v9ProgressPayload()" in html and "v9MergeState(saved)" in html and "v9Finalize" in html
     assert "const LESSONS=" in html and html.count('"phase"') >= 53  # 53 ders içeriği korunur
     assert "Bu yanıt doğru değil." in html  # yanlış cevap sonrası yeniden deneme davranışı korunur
 
@@ -209,7 +210,9 @@ def test_unrecorded_presentations_are_never_completed(academy):
     assert acts["written_presentation"]["status"] == "not_started"
     assert acts["video_presentation"]["status"] == "not_applicable"
     result = client.post(f"/api/egitim/{token}/v9/sonuclandir", headers=ORIGIN, json={"unsent_recordings": ["ses"]}).json()
-    assert "Sesli sunum" in result["summary"]["missing"] and "Yazılı sunum" in result["summary"]["missing"]
+    # Yazılı, sesli veya görüntülü sunumdan biri yeterlidir; hiçbiri gönderilmediği için tek eksik kalem görünür.
+    assert "Final sunumu (yazılı, sesli veya görüntülü — biri yeterli)" in result["summary"]["missing"]
+    assert "Genel yeterlilik sınavı" in result["summary"]["missing"]
     assert "Sesli sunum" not in result["summary"]["completed"]
     data = report(client, ref).json()
     acts = {a["id"]: a for a in data["activities"]}

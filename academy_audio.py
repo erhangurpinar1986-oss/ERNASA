@@ -152,11 +152,14 @@ def academy_page(token: str):
     if assignments["program_id"] == "ernasa_v9":
         if not ACADEMY_V9_HTML.exists():
             raise HTTPException(503, "ERNASA Akademi V9 henüz yayınlanmamış.")
-        from html import escape
-        html = ACADEMY_V9_HTML.read_text(encoding="utf-8")
+        import academy_content_v9
+        # Kişiye özel sürüm: doğru cevaplar ve gerekçeler sayfadan çıkarılır, seçenek sırası karıştırılır;
+        # fiyat/komisyon merkezi katalogdan gelir. Tarayıcı deposunda belirteç değil, türetilmiş kimlik kullanılır.
+        html = academy_content_v9.render_page(ACADEMY_V9_HTML.read_text(encoding="utf-8"), token)
         context = json.dumps({
             "name": recipient,
             "token": token,
+            "storage_id": academy_content_v9.storage_id(token),
             "video_allowed": bool(assignments.get("video_allowed", False)),
             "module_ids": assignments["module_ids"],
         }, ensure_ascii=False).replace("<", "\\u003c").replace(">", "\\u003e").replace("&", "\\u0026")

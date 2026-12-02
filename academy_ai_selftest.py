@@ -30,6 +30,9 @@ def _pdf_check():
                     "first_attempt_rate": 50.0, "final_rate": 100.0, "history_available": True,
                     "legacy_lessons_without_history": 0},
         "result": {"report_no": "ERN-AKD-SELFTEST", "version": 1, "ai_status": "pending"},
+        "competencies": [{"area": "ticari", "label": "Ticari kurallar", "questions": 2, "answered": 2,
+                          "first_rate": 50.0, "final_rate": 100.0, "exam_percent": 75, "exam_correct": "3/4",
+                          "evidence": []}],
         "lessons": [], "activities": [], "questions": [], "reviews": [], "ai": None,
         "notice": "Öz-test: sentetik veri.",
     }
