@@ -28,6 +28,9 @@ on:
       - 'ats_candidate_contact.py'
       - 'ats_schema.py'
       - 'tests/test_candidate_contact_*.py'
+      - 'academy_*.py'
+      - 'academy_*.html'
+      - 'tests/test_academy_*.py'
       - 'hr_flow_cancellations.py'
       - 'hr_flow_datafix_20261202.py'
       - 'tests/test_hr_flow_cancellation*.py'
@@ -64,6 +67,10 @@ jobs:
           tests/test_hr_flow_automation.py tests/test_hr_flow_decision_center.py tests/test_hr_flow_report.py
           tests/test_flow_candidate_notifications.py tests/test_interview_link_refresh_browser.py
           tests/test_candidate_contact_edit.py tests/test_candidate_contact_edit_browser.py
+          tests/test_academy_results.py tests/test_academy_results_browser.py
+          tests/test_academy_assignments.py tests/test_academy_audio.py tests/test_academy_video.py
+          tests/test_academy_v9_integration.py tests/test_academy_ai_selftest.py
+          tests/test_academy_v9_quality.py tests/test_academy_v9_quality_browser.py
           tests/test_hr_flow_cancellation.py tests/test_hr_flow_cancellation_browser.py
           tests/test_control_hr_recipients.py
       - run: node --check frontend/ats_suite.js

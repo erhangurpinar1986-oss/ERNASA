@@ -172,6 +172,8 @@ def initialize_schema():
             last_activity_at TEXT
         )""")
         db.commit()
+    import academy_results  # sonuç/deneme tabloları atama tablolarıyla birlikte hazır olur (yalnız ek tablolar)
+    academy_results.initialize_schema()
 
 
 def _actor(request: Request, write: bool = False):
@@ -454,7 +456,7 @@ def list_assignments(request: Request):
     company_id,_=_actor(request)
     with closing(get_connection()) as db:
         c=db.cursor()
-        query = """SELECT i.recipient,i.created_at,i.expires_at,
+        query = """SELECT a.token_hash,i.recipient,i.created_at,i.expires_at,
                     a.program_id,a.modules_json,p.state_json
                     FROM ernasa_training_assignments a
                     JOIN ernasa_training_invites i ON i.token_hash=a.token_hash
@@ -463,7 +465,10 @@ def list_assignments(request: Request):
                     ORDER BY i.created_at DESC LIMIT 50"""
         c.execute(query,(company_id,))
         assignments=[]
-        for row in c.fetchall():
+        rows=c.fetchall()
+        import academy_results
+        results=academy_results.summaries(c,[r["token_hash"] for r in rows if r["program_id"]=="ernasa_v9"])
+        for row in rows:
             modules=json.loads(row["modules_json"])
             progress=json.loads(row["state_json"]) if row["state_json"] else {}
             done=progress.get("done",{})
@@ -472,7 +477,9 @@ def list_assignments(request: Request):
                 "recipient":row["recipient"],"program_id":row["program_id"],
                 "module_ids":modules,"created_at":row["created_at"],
                 "expires_at":row["expires_at"],
-                "completed_lessons":completed,"total_lessons":len(modules)
+                "completed_lessons":completed,"total_lessons":len(modules),
+                "ref":row["token_hash"] if row["program_id"]=="ernasa_v9" else None,
+                "result":results.get(row["token_hash"])
             })
         return {"assignments":assignments}
 
@@ -493,6 +500,62 @@ def assigned_modules(token):
 class V9ProgressState(BaseModel):
     done: dict[str, bool] = Field(default_factory=dict)
     answers: dict[str, dict[str, int]] = Field(default_factory=dict)
+    # Sayfa yenilense veya cihaz değişse de kaybolmaması için (isteğe bağlı; eski istemciler göndermez).
+    notes: dict[str, str] = Field(default_factory=dict)
+    wrong: dict[str, int] = Field(default_factory=dict)
+    labs: dict[str, int | bool | str] = Field(default_factory=dict)
+    role_replies: int = Field(default=0, ge=0, le=10000)
+    notes_at: dict[str, int] = Field(default_factory=dict)
+
+
+def merge_progress(previous, incoming):
+    """Sunucu ve istemci ilerlemesini güvenle birleştirir: tamamlanan ders ve doğru cevaplar kaybolmaz
+    (birleşim), deneme sayısı ve laboratuvar aşaması geriye gitmez, uygulama notunda zaman damgası yeni
+    olan kazanır. Böylece eski bir sekme veya cihaz yeni kaydın üzerine yazamaz."""
+    previous = previous if isinstance(previous, dict) else {}
+    merged = {}
+    merged["done"] = {k: True for k, v in {**(previous.get("done") or {}), **incoming.get("done", {})}.items()
+                      if v or (previous.get("done") or {}).get(k)}
+    answers = {k: dict(v) for k, v in (previous.get("answers") or {}).items() if isinstance(v, dict)}
+    for module, values in incoming.get("answers", {}).items():
+        answers.setdefault(module, {}).update(values)
+    merged["answers"] = answers
+    notes = dict(previous.get("notes") or {})
+    notes_at = {k: int(v) for k, v in (previous.get("notes_at") or {}).items() if isinstance(v, (int, float))}
+    for module, text in incoming.get("notes", {}).items():
+        if not text:
+            continue
+        stamp = int(incoming.get("notes_at", {}).get(module) or 0)
+        if module not in notes or not notes[module]:
+            notes[module] = text
+        elif stamp and stamp > notes_at.get(module, 0):
+            notes[module] = text
+        elif not stamp and not notes_at.get(module):
+            notes[module] = text  # eski istemci, zaman damgası yok: önceki davranış korunur
+        else:
+            continue
+        if stamp:
+            notes_at[module] = stamp
+    merged["notes"] = notes
+    merged["notes_at"] = notes_at
+    wrong = dict(previous.get("wrong") or {})
+    for module, count in incoming.get("wrong", {}).items():
+        wrong[module] = max(int(wrong.get(module) or 0), int(count))
+    merged["wrong"] = wrong
+    labs = dict(previous.get("labs") or {})
+    for key, value in incoming.get("labs", {}).items():
+        if key == "ik":
+            labs[key] = max(int(labs.get(key) or 0), int(value or 0))
+        elif key in ("customer", "offer", "offerPresented"):
+            labs[key] = bool(labs.get(key)) or bool(value)
+        elif key == "approval":
+            if value and value != "none" or not labs.get(key):
+                labs[key] = value
+        else:
+            labs[key] = value
+    merged["labs"] = labs
+    merged["role_replies"] = max(int(previous.get("role_replies") or 0), int(incoming.get("role_replies") or 0))
+    return merged
 
 
 @router.get("/api/egitim/ik/takip")
@@ -502,7 +565,7 @@ def training_tracking(request: Request):
     now = datetime.now(timezone.utc)
     with closing(get_connection()) as db:
         cursor = db.cursor()
-        cursor.execute("""SELECT i.recipient,i.email,i.created_at,i.expires_at,i.revoked,
+        cursor.execute("""SELECT a.token_hash,i.recipient,i.email,i.created_at,i.expires_at,i.revoked,
                 a.program_id,a.modules_json,p.state_json,p.updated_at,
                 act.opened_at,act.started_at,act.last_activity_at
             FROM ernasa_training_assignments a
@@ -512,7 +575,10 @@ def training_tracking(request: Request):
             WHERE a.company_id IS NOT DISTINCT FROM ?
             ORDER BY i.created_at DESC LIMIT 200""", (company_id,))
         records = []
-        for row in cursor.fetchall():
+        rows = cursor.fetchall()
+        import academy_results
+        results = academy_results.summaries(cursor, [r["token_hash"] for r in rows if r["program_id"] == "ernasa_v9"])
+        for row in rows:
             modules = json.loads(row["modules_json"])
             is_v9 = row["program_id"] == "ernasa_v9"
             state = json.loads(row["state_json"]) if is_v9 and row["state_json"] else {}
@@ -553,6 +619,8 @@ def training_tracking(request: Request):
                 "status": status, "completed_lessons": completed,
                 "total_lessons": total, "percent": round(100 * completed / total) if is_v9 and total else None,
                 "answered_questions": answered, "is_self_reported": is_v9,
+                "ref": row["token_hash"] if is_v9 else None,
+                "result": results.get(row["token_hash"]),
                 "lessons": [
                     {"id": mid,
                      "title": (V9_MODULE_TITLES if is_v9 else LEGACY_MODULE_TITLES).get(mid, mid),
@@ -644,16 +712,37 @@ def v9_write_progress(token: str, state: V9ProgressState):
         if len(answers)>5 or any(not str(index).isdigit() or int(index)>4 or not 0<=value<=9
                                  for index,value in answers.items()):
             raise HTTPException(422, "Sınav yanıtı geçersiz.")
-    payload = json.dumps(state.model_dump(),ensure_ascii=False)
-    if len(payload.encode("utf-8"))>24000:
-        raise HTTPException(413, "İlerleme kaydı çok büyük.")
+    if any(key not in known for key in state.notes) or any(len(text) > 8000 for text in state.notes.values()):
+        raise HTTPException(422, "Uygulama yanıtı geçersiz.")
+    if any(key not in known for key in state.wrong) or any(not 0 <= v <= 10000 for v in state.wrong.values()):
+        raise HTTPException(422, "Deneme sayısı geçersiz.")
+    allowed_labs = {"ik", "customer", "offer", "approval", "offerPresented"}
+    if any(key not in allowed_labs for key in state.labs) or any(isinstance(v, str) and len(v) > 20 for v in state.labs.values()):
+        raise HTTPException(422, "Simülasyon verisi geçersiz.")
+    if any(key not in known for key in state.notes_at) or any(not 0 <= v <= 10**14 for v in state.notes_at.values()):
+        raise HTTPException(422, "Uygulama zaman damgası geçersiz.")
+    import database as _database
     with closing(get_connection()) as db:
         digest, _ = ernasa_training._invite(db, token)
+        cursor = db.cursor()
         timestamp=datetime.now(timezone.utc).isoformat()
-        db.cursor().execute("""INSERT INTO ernasa_training_v9_progress
-            (token_hash,state_json,updated_at) VALUES (?,?,?)
-            ON CONFLICT(token_hash) DO UPDATE SET state_json=excluded.state_json,
-                updated_at=excluded.updated_at""", (digest,payload,timestamp))
+        # Satır önce oluşturulur ve kilitlenir; eşzamanlı iki sekme birbirinin ilerlemesini silemez.
+        cursor.execute("""INSERT INTO ernasa_training_v9_progress (token_hash,state_json,updated_at)
+            VALUES (?,?,?) ON CONFLICT(token_hash) DO NOTHING""", (digest, "{}", timestamp))
+        lock = " FOR UPDATE" if _database.DATABASE_URL else ""
+        row = cursor.execute("SELECT state_json FROM ernasa_training_v9_progress WHERE token_hash=?" + lock,
+                             (digest,)).fetchone()
+        try:
+            previous = json.loads(row["state_json"]) if row else {}
+        except ValueError:
+            previous = {}
+        dumped = merge_progress(previous, state.model_dump())
+        payload = json.dumps(dumped,ensure_ascii=False)
+        if len(payload.encode("utf-8"))>480000:
+            db.rollback()
+            raise HTTPException(413, "İlerleme kaydı çok büyük.")
+        cursor.execute("UPDATE ernasa_training_v9_progress SET state_json=?,updated_at=? WHERE token_hash=?",
+                       (payload, timestamp, digest))
         if any(state.done.values()) or any(bool(answers) for answers in state.answers.values()):
             db.cursor().execute("""INSERT INTO ernasa_training_v9_activity
                 (token_hash,opened_at,started_at,last_activity_at) VALUES (?,?,?,?)
@@ -663,7 +752,7 @@ def v9_write_progress(token: str, state: V9ProgressState):
                     last_activity_at=excluded.last_activity_at""",
                 (digest,timestamp,timestamp,timestamp))
         db.commit()
-    return {"saved":True}
+    return {"saved":True,"state":dumped}
 
 
 @router.get("/api/egitim/{token}/program")

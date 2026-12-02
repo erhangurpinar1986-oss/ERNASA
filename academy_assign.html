@@ -168,7 +168,10 @@ async function loadAssignments(){
  try{const v=await request('/api/egitim/ik/atamalar');$('assignments').replaceChildren();
  if(!v.assignments.length){$('assignments').textContent='Henüz eğitim atanmamış.';return;}
  const ul=document.createElement('ul');
- for(const x of v.assignments){const li=document.createElement('li');li.textContent=x.recipient+' · '+x.program_id+' · '+x.module_ids.length+' ders · '+new Date(x.created_at).toLocaleDateString('tr-TR')+(x.program_id==='ernasa_v9'?' · İlerleme: '+x.completed_lessons+'/'+x.total_lessons+' ders':'');ul.append(li);}
+ for(const x of v.assignments){const li=document.createElement('li');li.textContent=x.recipient+' · '+x.program_id+' · '+x.module_ids.length+' ders · '+new Date(x.created_at).toLocaleDateString('tr-TR')+(x.program_id==='ernasa_v9'?' · İlerleme: '+x.completed_lessons+'/'+x.total_lessons+' ders':'');
+ if(x.ref){const a=document.createElement('a');a.href='/egitim-sonuc/'+encodeURIComponent(x.ref);a.textContent='Eğitim Sonuç Raporu';a.style.cssText='margin-left:8px;font-weight:600';li.append(' ',a);
+  if(x.result){const s=document.createElement('small');s.textContent=' ('+(x.result.new?'yeni · ':'')+(x.result.status==='finalized'?'sonuçlandırıldı':'yeniden açıldı')+')';li.append(s);}}
+ ul.append(li);}
  $('assignments').append(ul);}catch(e){$('assignments').textContent='Atamalar görüntülenemedi: '+e.message;}
 }
 async function loadReports(){

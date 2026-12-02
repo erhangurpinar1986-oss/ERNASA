@@ -1,0 +1,219 @@
+<!doctype html>
+<html lang="tr"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<title>ERNASA · Eğitim Sonuç Raporu</title>
+<style>
+:root{font-family:system-ui,"Segoe UI",Arial,sans-serif;background:#f3f6fa;color:#17324b;font-size:14px}
+*{box-sizing:border-box}body{max-width:1280px;margin:20px auto;padding:0 16px}
+header{display:flex;align-items:center;gap:16px;flex-wrap:wrap}header img{height:46px}
+h1{font-size:25px;margin:0;color:#102a49}h2{font-size:19px;color:#102a49;margin:0 0 10px}h3{font-size:16px;margin:14px 0 6px;color:#163f6b}
+section{background:#fff;border:1px solid #d9e3ed;border-radius:14px;padding:18px;margin:15px 0}
+.note{color:#536a80;line-height:1.5}.warn{background:#fff7e8;border:1px solid #f0d49b;border-radius:10px;padding:10px 12px;color:#6b4a07}
+.err{background:#fff2f1;border:1px solid #e9b3ae;border-radius:10px;padding:10px 12px;color:#8c2c25}
+.okbox{background:#effaf3;border:1px solid #b5dfc4;border-radius:10px;padding:10px 12px;color:#185c34}
+.stats{display:grid;grid-template-columns:repeat(auto-fit,minmax(160px,1fr));gap:10px}
+.stat{border:1px solid #dfe8f2;border-radius:12px;padding:12px}.stat strong{display:block;font-size:22px;color:#123d66}.stat span{color:#536a80}
+.table-wrap{width:100%;overflow-x:auto}table{width:100%;border-collapse:collapse;min-width:640px}
+th,td{text-align:left;padding:9px 8px;border-bottom:1px solid #e3e9f1;vertical-align:top}th{color:#435c74;background:#f6f9fc}
+button,select,input,textarea{font:inherit;border:1px solid #b8cadd;border-radius:8px;padding:9px 11px;background:#fff}
+button{background:#133d66;color:#fff;border-color:#133d66;cursor:pointer}button.secondary{background:#fff;color:#133d66}
+button.danger{background:#a13d36;border-color:#a13d36}button:disabled{opacity:.55;cursor:default}
+.actions{display:flex;flex-wrap:wrap;gap:8px;margin:8px 0}textarea{width:100%;min-height:90px}
+.pill{display:inline-block;border-radius:20px;padding:2px 9px;font-size:12px;font-weight:700;background:#e8eff7;color:#244a70}
+.pill.completed,.pill.reviewed,.pill.submitted{background:#e2f4e8;color:#185c34}.pill.awaiting_review{background:#fff1d6;color:#7a5200}
+.pill.abandoned,.pill.not_started{background:#fbe7e5;color:#8c2c25}.pill.started{background:#e6f0fb;color:#1d4f86}
+.attempt.ok{color:#176d40}.attempt.bad{color:#a13d36}details{margin:6px 0;border:1px solid #e3e9f1;border-radius:10px;padding:8px 10px}
+details summary{cursor:pointer;font-weight:600;color:#163f6b}.q{border-top:1px dashed #dbe4ee;padding:8px 0}
+.media{display:grid;grid-template-columns:repeat(auto-fit,minmax(300px,1fr));gap:12px}.card{border:1px solid #dfe8f2;border-radius:12px;padding:12px}
+audio,video{width:100%;max-height:360px;background:#0d1b2a;border-radius:8px}.quote{color:#40576d;font-size:13px;margin:2px 0 0 10px}
+.score{font-size:20px;font-weight:800;color:#123d66}
+a.btnlink{display:inline-block;border:1px solid #133d66;border-radius:8px;padding:8px 11px;color:#133d66;text-decoration:none;font-weight:600}
+@media(max-width:600px){h1{font-size:21px}section{padding:12px}table{min-width:520px}}
+@media print{.actions,button,#decision{display:none}body{margin:0}}
+</style></head><body>
+<header><img src="/static/assets/ernasalogo.png" alt="ERNASA" onerror="this.remove()"><div><h1>Eğitim Sonuç Raporu</h1>
+<p class="note" id="subtitle">Yükleniyor…</p></div></header>
+<p id="message" role="status" aria-live="polite" class="note"></p>
+<main id="report" hidden>
+<section aria-labelledby="h-general"><h2 id="h-general">Genel bilgiler</h2><div class="stats" id="stats"></div><div id="generalNotes"></div>
+<div class="table-wrap"><table><tbody id="generalTable"></tbody></table></div></section>
+<section aria-labelledby="h-competency"><h2 id="h-competency">Yetkinlik alanları ve genel yeterlilik sınavı</h2>
+<p class="note">Beş alan ayrı raporlanır; birleşik bir karar puanı üretilmez. Sınav sonucu otomatik işe alım veya ret kararı değildir.</p>
+<div class="table-wrap"><table><thead><tr><th>Alan</th><th>Ders sorusu</th><th>İlk deneme</th><th>Nihai</th><th>Yeterlilik sınavı</th><th>Ek kanıt</th></tr></thead>
+<tbody id="competencies"></tbody></table></div><div id="exam"></div></section>
+<section aria-labelledby="h-activities"><h2 id="h-activities">Faaliyetler ve sunum durumları</h2><div class="table-wrap"><table>
+<thead><tr><th>Faaliyet</th><th>Durum</th><th>Ayrıntı</th></tr></thead><tbody id="activities"></tbody></table></div>
+<h3>Ders bazlı başarı</h3><div class="table-wrap"><table><thead><tr><th>Ders</th><th>Soru</th><th>İlk deneme doğru</th><th>Nihai doğru</th><th>Yazılı uygulama</th><th>Durum</th></tr></thead>
+<tbody id="lessons"></tbody></table></div></section>
+<section aria-labelledby="h-media"><h2 id="h-media">Sunum ve kayıt merkezi</h2><div class="media" id="media"></div></section>
+<section aria-labelledby="h-qa"><h2 id="h-qa">Soru ve cevap detayları</h2><p class="note">Her deneme ayrı kaydedilir; yanlış cevaplar sonradan doğru cevap verilse de silinmez.</p><div id="questions"></div></section>
+<section aria-labelledby="h-written"><h2 id="h-written">Yazılı uygulamalar ve satış provası</h2><div id="written"></div></section>
+<section aria-labelledby="h-ai"><h2 id="h-ai">Yapay zekâ değerlendirmesi</h2><div id="ai"></div></section>
+<section aria-labelledby="h-decision" id="decision"><h2 id="h-decision">İK karar merkezi</h2>
+<p class="note">Yapay zekâ değerlendirmesi karar desteğidir. Nihai kararı yetkili İK uzmanı verir.</p>
+<label for="note"><b>Değerlendirme notu</b></label><textarea id="note" maxlength="4000" placeholder="İK uzmanı değerlendirmesi…"></textarea>
+<div class="actions"><button id="addNote" type="button" class="secondary">Not ekle</button>
+<button id="approve" type="button">Eğitimi onayla</button>
+<button id="retrain" type="button" class="secondary">Yeniden eğitim ata</button>
+<button id="extra" type="button" class="secondary">Ek eğitim ata</button>
+<button id="repeat" type="button" class="secondary">Sunumu tekrarlat</button>
+<button id="pdf" type="button">PDF raporu oluştur</button></div>
+<div class="card" id="moduleBox" hidden><p id="moduleHint" class="note"></p><select id="modules" multiple size="8" aria-label="Ders seçimi" style="width:100%"></select>
+<label>Ek süre (gün) <input id="days" type="number" min="1" max="30" value="14" style="width:90px"></label>
+<select id="presentation" aria-label="Tekrarlanacak sunum" hidden><option value="written_presentation">Yazılı sunum</option><option value="audio_presentation">Sesli sunum</option><option value="video_presentation">Görüntülü sunum</option></select>
+<div class="actions"><button id="confirmAction" type="button">Onayla</button><button id="cancelAction" type="button" class="secondary">Vazgeç</button></div></div>
+<p id="decisionMessage" role="status" aria-live="polite"></p>
+<h3>İK işlem geçmişi</h3><div class="table-wrap"><table><thead><tr><th>Tarih</th><th>İşlem</th><th>Not</th></tr></thead><tbody id="reviews"></tbody></table></div>
+<h3>KVKK</h3><p class="note">Bu eğitime ait cevaplar, faaliyetler, ses/video kayıtları ve rapor kalıcı olarak silinir; eğitim bağlantısı kapatılır. Ses ve video kayıtları ayrıca 30 gün sonra otomatik silinir.</p>
+<div class="actions"><button id="erase" type="button" class="danger">Eğitim verilerini sil</button></div></section>
+</main>
+<script>
+(function(){
+const ref=location.pathname.split('/').filter(Boolean).pop();
+const api='/api/egitim/ik/sonuc/'+encodeURIComponent(ref);
+const $=id=>document.getElementById(id);
+let report=null,pending=null;
+function h(tag,attrs,...kids){const e=document.createElement(tag);for(const [k,v] of Object.entries(attrs||{})){if(v==null||v===false)continue;if(k==='text')e.textContent=v;else if(k==='class')e.className=v;else if(k.startsWith('on'))e.addEventListener(k.slice(2),v);else e.setAttribute(k,v===true?'':v);}for(const kid of kids.flat()){if(kid==null||kid===false)continue;e.append(kid.nodeType?kid:document.createTextNode(String(kid)));}return e;}
+function when(v){if(!v)return '—';const d=new Date(v);return Number.isNaN(d.getTime())?'—':d.toLocaleString('tr-TR',{dateStyle:'short',timeStyle:'short'});}
+function dur(s){if(!s)return 'Ölçülmedi';s=Math.round(s);return s>=3600?Math.floor(s/3600)+' sa '+Math.floor(s%3600/60)+' dk':Math.floor(s/60)+' dk '+(s%60)+' sn';}
+function pct(v){return v==null?'—':'%'+v;}
+async function call(url,options){const r=await fetch(url,{credentials:'same-origin',cache:'no-store',...(options||{})});const j=await r.json().catch(()=>({}));if(!r.ok)throw Error(typeof j.detail==='string'?j.detail:'HTTP '+r.status);return j;}
+function pill(status,label){return h('span',{class:'pill '+status,text:label});}
+function row(cells){return h('tr',{},cells.map(c=>h('td',{},c)));}
+
+function draw(){
+ const d=report,g=d.general,r=d.result;
+ $('subtitle').textContent=g.candidate+' · '+g.program_title+(r?' · Rapor '+r.report_no+' (sürüm '+r.version+')':' · Eğitim henüz sonuçlandırılmadı');
+ $('stats').replaceChildren(...[['Eğitim ilerlemesi (doğrulanmış)',pct(g.progress_percent)],['Tamamlanan / atanan ders',g.verified_lessons+' / '+g.assigned_lessons],
+  ['İlk deneme başarı oranı',pct(g.first_attempt_rate)],['Nihai başarı oranı',pct(g.final_rate)],['Yanıtlanan soru',g.questions_answered+' / '+g.questions_total],
+  ['Toplam aktif eğitim süresi',dur(g.active_seconds)]].map(([k,v])=>h('div',{class:'stat'},h('strong',{text:v}),h('span',{text:k}))));
+ const notes=[];
+ if(!g.history_available)notes.push(h('p',{class:'warn',text:'Bu eğitim için cevap ve sunum geçmişi mevcut değil: kayıtlar bu sürümden önce tutulmuyordu. Sahte veri üretilmez.'}));
+ if(g.legacy_lessons_without_history)notes.push(h('p',{class:'warn',text:g.legacy_lessons_without_history+' ders katılımcı tarafından tamamlandı olarak işaretlenmiş, ancak soru ve uygulama geçmişi mevcut değil (eski kayıt). Bu dersler doğrulanmış tamamlama sayılmadı.'}));
+ if(d.missing.length)notes.push(h('p',{class:'err'},h('b',{text:'Eksik faaliyetler: '}),d.missing.slice(0,25).join(' · ')+(d.missing.length>25?' … (+'+(d.missing.length-25)+')':'')));
+ if(r&&r.snapshot&&r.snapshot.unsent_recordings&&r.snapshot.unsent_recordings.length)notes.push(h('p',{class:'warn',text:'Aday sonuçlandırırken sunucuya gönderilmemiş kayıt bildirdi: '+r.snapshot.unsent_recordings.join(', ')}));
+ $('generalTable').replaceChildren(...[['Aday',g.candidate],['Atanan eğitim programı',g.program_title],['Eğitim başlangıcı',when(g.started_at)],['Eğitim bitişi / sonuçlandırma',when(g.ended_at)],
+  ['Rapor durumu',r?(r.status==='finalized'?'Sonuçlandırıldı · '+when(r.finalized_at):'Yeniden açıldı (İK talebi)'):'Aday henüz sonuçlandırmadı'],
+  ['Genel değerlendirme',d.ai&&d.ai.summary?d.ai.summary:'Yapay zekâ değerlendirmesi henüz yok.'],['Genel yeterlilik sınavı',g.general_exam],
+  ['Final sunumu şartı',g.presentation_requirement_met?'Karşılandı (yazılı, sesli veya görüntülü sunumdan biri gönderildi)':'Karşılanmadı']].map(([k,v])=>row([h('b',{text:k}),v])));
+ if(g.previous_content_attempts)notes.push(h('p',{class:'warn',text:g.previous_content_attempts+' deneme, içeriği sonradan güncellenen sorulara aittir; güncel başarı oranlarına dahil edilmedi.'}));
+ $('generalNotes').replaceChildren(...notes);
+ $('competencies').replaceChildren(...(d.competencies||[]).map(c=>row([h('b',{text:c.label}),c.answered+' / '+c.questions,pct(c.first_rate),pct(c.final_rate),
+  c.exam_percent==null?'Yapılmadı':'%'+c.exam_percent+' ('+c.exam_correct+')',(c.evidence||[]).join(' · ')||'—'])));
+ const ex=d.exam,examBox=[];
+ if(ex){examBox.push(h('p',{},h('b',{text:'Sınav sonucu: '}),'%'+ex.overall_percent+' ('+ex.correct+'/'+ex.total+') · '+(ex.criteria_met?'Yeterlilik ölçütü karşılandı':'Yeterlilik ölçütü karşılanmadı')+' · Ölçüt: '+ex.criteria+' · Gönderim: '+when(ex.submitted_at)+' · Süre: '+dur(ex.duration_seconds)+' · Boş: '+ex.unanswered));
+  const det=h('details',{},h('summary',{text:'Sınav soruları ve cevapları ('+ex.questions.length+')'}));
+  for(const q of ex.questions)det.append(h('p',{class:'attempt'},(q.is_correct?'✓ Doğru · ':'✗ Yanlış · ')+q.prompt+' — Seçilen: '+(q.selected_text||'Boş')+(q.is_correct?'':' · Doğru: '+q.correct_text)));
+  examBox.push(det);}
+ else examBox.push(h('p',{class:'warn',text:'Genel yeterlilik sınavı yapılmadı.'}));
+ $('exam').replaceChildren(...examBox);
+ $('activities').replaceChildren(...d.activities.map(a=>row([a.label,pill(a.status,a.status_label),a.detail||(a.media?'Gönderim '+when(a.media.submitted_at)+' · '+dur(a.media.duration_seconds):(a.submitted_at?'Gönderim '+when(a.submitted_at):(a.status==='not_applicable'?'Bu eğitimde görüntülü sunum açık değil.':'Kayıt yok')))])));
+ $('lessons').replaceChildren(...d.lessons.map(l=>row([l.title,String(l.questions),l.answered?l.first_correct+'/'+l.questions:'—',l.answered?l.final_correct+'/'+l.questions:'—',l.practice_text?'Var':(l.practice_legacy_text?'Yalnız cihazda (eski)':'Yok'),
+  h('span',{},pill(l.status,l.status_label),l.legacy_without_history?h('small',{text:' eski kayıt · geçmiş yok'}):null)])));
+ drawMedia();drawQuestions();drawWritten();drawAI();drawReviews();
+ for(const id of ['approve','retrain','extra','repeat'])$(id).disabled=!d.can_decide||!r||r.status!=='finalized';
+ $('erase').disabled=!d.can_decide;
+}
+function drawMedia(){
+ const d=report,cards=[];
+ const written=d.activities.find(a=>a.id==='written_presentation');
+ cards.push(h('div',{class:'card'},h('h3',{text:'Yazılı sunum'}),pill(written.status,written.status_label),
+  written.text?h('div',{},h('p',{class:'note',text:'Gönderim: '+when(written.submitted_at)}),h('p',{style:'white-space:pre-wrap',text:written.text})):h('p',{class:'note',text:'Yazılı sunum yapılmadı.'})));
+ for(const id of ['audio_presentation','video_presentation']){
+  const a=d.activities.find(x=>x.id===id),video=id==='video_presentation';
+  const card=h('div',{class:'card'},h('h3',{text:video?'Görüntülü sunum':'Sesli sunum'}),pill(a.status,a.status_label));
+  if(a.media){const m=a.media;
+   card.append(video?h('video',{controls:true,preload:'metadata',src:m.play_url,'aria-label':'Görüntülü sunum'}):h('audio',{controls:true,preload:'metadata',src:m.play_url,'aria-label':'Ses kaydı'}),
+    h('p',{class:'note',text:'Gönderim: '+when(m.submitted_at)+' · Süre: '+dur(m.duration_seconds)+' · Boyut: '+Math.round(m.byte_size/1024)+' KB'}),
+    h('div',{class:'actions'},h('a',{href:m.download_url,class:'btnlink',download:'',text:video?'Video kaydını indir':'Ses kaydını indir'})));
+   const t=m.transcript;card.append(h('details',{},h('summary',{text:'Konuşma dökümü'}),h('p',{style:'white-space:pre-wrap',text:t||({pending:'Döküm sonuçlandırma sonrası hazırlanacak.',too_large:'Kayıt döküm için çok büyük.',failed:'Döküm hazırlanamadı.',unavailable:'Döküm servisi kullanılamıyor.'}[m.transcript_status]||'Döküm mevcut değil (eski kayıt).')})));
+  }else card.append(h('p',{class:'note',text:a.status==='not_applicable'?'Bu eğitimde görüntülü sunum açık değil.':'Sunum yapılmadı veya sunucuya gönderilmedi.'}));
+  cards.push(card);}
+ if(d.replaced_recordings.length)cards.push(h('div',{class:'card'},h('h3',{text:'Değiştirilen önceki kayıtlar'}),h('p',{class:'note',text:d.replaced_recordings.map(x=>(x.kind==='ses'?'Ses':'Video')+' · '+when(x.submitted_at)+' → '+when(x.superseded_at)).join(' · ')})));
+ $('media').replaceChildren(...cards);
+}
+function drawQuestions(){
+ const qs=report.questions,byLesson={};
+ for(const q of qs)(byLesson[q.module_id]=byLesson[q.module_id]||[]).push(q);
+ if(!qs.some(q=>q.attempt_count)){$('questions').replaceChildren(h('p',{class:'warn',text:'Soru deneme geçmişi mevcut değil (bu sürümden önce kaydedilmiyordu).'}));}
+ else $('questions').replaceChildren(...Object.values(byLesson).map(list=>h('details',{},h('summary',{text:list[0].lesson_title+' · '+list.filter(q=>q.attempt_count).length+'/'+list.length+' soru yanıtlandı'}),
+  list.map(q=>h('div',{class:'q'},h('b',{text:(q.question_index+1)+'. '+q.question_text}),
+   h('ol',{type:'A'},q.options.map((o,i)=>h('li',{text:o+(i===q.correct_index?'  ✓ doğru cevap':'')}))),
+   q.attempts.length?h('ul',{},q.attempts.map(a=>h('li',{class:'attempt '+(a.is_correct?'ok':'bad'),text:a.no+'. deneme: '+String.fromCharCode(65+a.selected_index)+') '+a.selected_text+' — '+(a.is_correct?'Doğru':'Yanlış')+' · '+when(a.answered_at)+' · '+(a.response_ms==null?'süre yok':(a.response_ms/1000).toFixed(1)+' sn')}))):h('p',{class:'note',text:'Bu soru yanıtlanmadı.'}),
+   q.attempt_count?h('p',{class:'note',text:'İlk deneme: '+(q.first_correct?'doğru':'yanlış')+' · Son deneme: '+(q.last_correct?'doğru':'yanlış')+' · Toplam deneme: '+q.attempt_count}):null)))));
+}
+function drawWritten(){
+ const items=[];
+ for(const l of report.lessons){if(l.practice_text)items.push(h('details',{},h('summary',{text:l.title+' · '+when(l.practice_saved_at)}),h('p',{style:'white-space:pre-wrap',text:l.practice_text})));
+  else if(l.practice_legacy_text)items.push(h('details',{},h('summary',{text:l.title+' · eski kayıt (zaman bilgisi yok)'}),h('p',{style:'white-space:pre-wrap',text:l.practice_legacy_text})));}
+ const role=report.roleplay;
+ if(role.length)items.push(h('h3',{text:'Satış görüşmesi provası ve itiraz karşılama'}),...role.map(x=>h('details',{},h('summary',{text:x.question||x.activity_id}),h('p',{style:'white-space:pre-wrap',text:x.answer}),h('p',{class:'note',text:when(x.at)}))));
+ const sales=report.activities.find(a=>a.id==='saleslab');
+ if(sales&&sales.texts&&sales.texts.length)items.push(h('h3',{text:'Satış paneli simülasyonunda yazılanlar'}),...sales.texts.map(t=>h('p',{style:'white-space:pre-wrap',class:'card',text:t})));
+ $('written').replaceChildren(...(items.length?items:[h('p',{class:'note',text:'Kayıtlı yazılı uygulama yanıtı yok.'})]));
+}
+function drawAI(){
+ const r=report.result,ai=report.ai,box=$('ai');
+ const status={pending:'Değerlendirme kuyrukta.',processing:'Değerlendirme hazırlanıyor.',failed:'Değerlendirme tamamlanamadı; otomatik yeniden denenecek.',unavailable:'AI servisi şu an kullanılamıyor. Değerlendirme beklemede; aday verileri korunuyor.'};
+ if(!r){box.replaceChildren(h('p',{class:'note',text:'Aday eğitimi sonuçlandırdığında değerlendirme başlar.'}));return;}
+ const kids=[];
+ if(!ai)kids.push(h('p',{class:r.ai_status==='failed'||r.ai_status==='unavailable'?'warn':'note',text:(status[r.ai_status]||'')+(r.ai_error?' '+r.ai_error:'')}));
+ if(report.can_decide&&['failed','unavailable','done'].includes(r.ai_status))kids.push(h('div',{class:'actions'},h('button',{type:'button',class:'secondary',text:'Değerlendirmeyi yeniden başlat',onclick:async e=>{e.target.disabled=true;try{await call(api+'/ai-yeniden',{method:'POST'});await load();}catch(err){$('decisionMessage').textContent=err.message;e.target.disabled=false;}}})));
+ if(ai){
+  kids.push(h('p',{class:'okbox',text:ai.notice}));
+  kids.push(h('div',{class:'table-wrap'},h('table',{},h('thead',{},h('tr',{},h('th',{text:'Alan'}),h('th',{text:'Puan'}),h('th',{text:'Yorum ve kanıt'}))),
+   h('tbody',{},Object.values(ai.areas).map(a=>row([a.label,h('span',{class:'score',text:a.score==null?'—':String(a.score)}),h('div',{},a.comment,a.evidence.map(e=>h('p',{class:'quote',text:'['+e.source+'] “'+e.quote+'”'})))]))))));
+  for(const [key,label] of [['strengths','Güçlü yönler'],['development_areas','Geliştirilmesi gereken alanlar']])
+   kids.push(h('h3',{text:label}),ai[key].length?h('ul',{},ai[key].map(i=>h('li',{},i.text,i.evidence.map(e=>h('p',{class:'quote',text:'['+e.source+'] “'+e.quote+'”'}))))):h('p',{class:'note',text:'Kanıta dayalı bulgu yok.'}));
+  kids.push(h('h3',{text:'Önerilen ek eğitimler'}),ai.recommended_trainings.length?h('ul',{},ai.recommended_trainings.map(i=>h('li',{text:i.title+' — '+i.reason}))):h('p',{class:'note',text:'Öneri yok.'}));
+  if(ai.summary)kids.push(h('h3',{text:'Genel değerlendirme'}),h('p',{text:ai.summary}));
+  if(ai.dropped)kids.push(h('p',{class:'note',text:ai.dropped+' ifade kanıtla doğrulanamadığı için rapordan çıkarıldı.'}));
+ }
+ box.replaceChildren(...kids);
+}
+function drawReviews(){
+ const list=report.reviews;
+ $('reviews').replaceChildren(...(list.length?list.map(r=>row([when(r.created_at),r.label,r.note||(r.payload&&r.payload.report_no?r.payload.report_no:'—')])):[row(['—','Henüz işlem yok','—'])]));
+}
+async function load(){
+ $('message').textContent='Rapor yükleniyor…';
+ try{report=await call(api);$('report').hidden=false;$('message').textContent='';draw();}
+ catch(e){$('message').textContent='Rapor yüklenemedi: '+e.message;}
+}
+async function decide(body){
+ $('decisionMessage').textContent='Kaydediliyor…';
+ try{const r=await call(api+'/karar',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify(body)});
+  $('decisionMessage').replaceChildren(h('span',{class:'okbox',text:r.label+' kaydedildi.'+(r.payload&&r.payload.expires_at?' Yeni son tarih: '+when(r.payload.expires_at)+'.':'')}),
+   r.link?h('span',{},' Yeni eğitim bağlantısı: ',h('input',{readonly:true,value:r.link,style:'width:100%;margin-top:6px','aria-label':'Ek eğitim bağlantısı'})):null);
+  $('note').value='';$('moduleBox').hidden=true;await load();}
+ catch(e){$('decisionMessage').textContent='İşlem kaydedilemedi: '+e.message;}
+}
+function chooser(kind){
+ pending=kind;const box=$('moduleBox'),sel=$('modules');sel.replaceChildren();
+ $('presentation').hidden=kind!=='repeat_presentation';sel.hidden=kind==='repeat_presentation';
+ const lessons=report.lessons;
+ if(kind==='retrain'){$('moduleHint').textContent='Yeniden çalışılacak dersleri seçin (seçmezseniz tüm atanmış dersler). Deneme geçmişi ve yazılı yanıtlar korunur.';lessons.forEach(l=>sel.append(h('option',{value:l.module_id,text:l.title+(l.verified_complete?'':' (eksik)'),selected:!l.verified_complete})));}
+ if(kind==='extra_training'){$('moduleHint').textContent='Ek eğitim için dersleri seçin; yeni kişisel eğitim bağlantısı oluşturulur.';
+  const rec=(report.ai&&report.ai.recommended_trainings||[]).map(i=>i.module_id);
+  for(const l of lessons)sel.append(h('option',{value:l.module_id,text:l.title+(rec.includes(l.module_id)?' · AI önerisi':''),selected:rec.includes(l.module_id)}));}
+ if(kind==='repeat_presentation')$('moduleHint').textContent='Adaydan tekrarlaması istenecek sunumu seçin. Önceki kayıt silinmez; yeni gönderimle değiştirilir.';
+ box.hidden=false;
+}
+$('addNote').onclick=()=>decide({action:'note',note:$('note').value});
+$('approve').onclick=()=>{if(confirm('Eğitim onaylansın mı? Bu bir eğitim değerlendirmesidir; işe alım kararı değildir.'))decide({action:'approve',note:$('note').value});};
+$('retrain').onclick=()=>chooser('retrain');$('extra').onclick=()=>chooser('extra_training');$('repeat').onclick=()=>chooser('repeat_presentation');
+$('cancelAction').onclick=()=>{$('moduleBox').hidden=true;pending=null;};
+$('confirmAction').onclick=()=>{const modules=[...$('modules').selectedOptions].map(o=>o.value);const days=Number($('days').value)||14;
+ if(pending==='extra_training'&&!modules.length){$('decisionMessage').textContent='En az bir ders seçin.';return;}
+ decide({action:pending,note:$('note').value,module_ids:modules,days,presentation:pending==='repeat_presentation'?$('presentation').value:null});};
+$('pdf').onclick=async()=>{$('pdf').disabled=true;$('decisionMessage').textContent='PDF hazırlanıyor…';
+ try{const r=await fetch(api+'/pdf',{credentials:'same-origin'});if(!r.ok){const j=await r.json().catch(()=>({}));throw Error(j.detail||'HTTP '+r.status);}
+  const blob=await r.blob(),name=(r.headers.get('Content-Disposition')||'').match(/filename="([^"]+)"/);
+  const a=h('a',{href:URL.createObjectURL(blob),download:name?name[1]:'ERNASA_Egitim_Sonuc_Raporu.pdf'});document.body.append(a);a.click();a.remove();
+  $('decisionMessage').textContent='PDF raporu indirildi.';await load();}
+ catch(e){$('decisionMessage').textContent='PDF oluşturulamadı: '+e.message;}finally{$('pdf').disabled=false;}};
+$('erase').onclick=async()=>{const typed=prompt('Bu eğitime ait tüm cevaplar, kayıtlar ve rapor kalıcı olarak silinecek. Onaylamak için SİL yazın.');if(typed!=='SİL')return;
+ try{await call(api+'/verileri-sil',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({confirm:'SİL'})});$('decisionMessage').textContent='Eğitim verileri silindi.';await load();}
+ catch(e){$('decisionMessage').textContent='Silinemedi: '+e.message;}};
+load();
+})();
+</script></body></html>
