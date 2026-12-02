@@ -7,6 +7,7 @@ import academy_audio
 import academy_assignments
 import academy_video
 import academy_results
+import boru_product_api
 import ernasa_training
 import candidate_experience
 import ats
@@ -216,6 +217,8 @@ app.include_router(academy_audio.router)
 app.include_router(academy_assignments.router)
 app.include_router(academy_video.router)
 app.include_router(academy_results.router)
+if boru_product_api.router is not None:  # BÖRÜ salt okunur toplam API'si (varsayılan kapalı)
+    app.include_router(boru_product_api.router)
 
 
 @app.exception_handler(AIBusyError)
