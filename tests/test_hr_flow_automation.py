@@ -250,22 +250,30 @@ def test_reschedule_and_cancel_move_the_8_hour_window(automated):
         window = portal_interviews.availability(db.cursor(), {"application_id": app_id, "token": token},
                                                 a["actor"].company_id, now=old_start + timedelta(minutes=5))
     assert window["state"] == "scheduled" and datetime.fromisoformat(window["starts_at"]) == new_start
-    # İptal: bağlantı kullanılamaz; aday yeni saat seçebilir; aynı jeton yeni pencereye taşınır
+    # İptal: iptal edilen bağlantı geçersiz kılınır (410); aday yeni saat seçerse YENİ bağlantı gönderilir
     assert a["client"].post(url, data={"cancel": "1"}, follow_redirects=False).status_code == 303
     _exec("UPDATE ats_schedules SET starts_at=? WHERE application_id=? AND status='cancelled'",
           (datetime.now(timezone.utc).isoformat(), app_id))
-    assert a["client"].post("/api/interviews/" + token + "/start").status_code == 409
+    assert a["client"].post("/api/interviews/" + token + "/start").status_code == 410
+    assert _one("SELECT status FROM interview_links WHERE token=?", (token,))["status"] == "cancelled"
     html, options = a["slots"](url)
     assert "Gün ve saati onayla" in html
     third = options[5]
     a["client"].post(url, data={"starts_at": third})
     a["book"]()
-    links = _all("SELECT token FROM interview_links WHERE application_id=?", (app_id,))
-    assert [row["token"] for row in links] == [token]  # yeni jeton / ikinci kota tüketimi yok
-    assert len([o for o in a["outgoing"] if o[0] == "invitation" and o[1] == email]) == 1
+    links = _all("SELECT token,status FROM interview_links WHERE application_id=? ORDER BY created_at", (app_id,))
+    assert [row["status"] for row in links] == ["cancelled", "waiting"] and links[0]["token"] == token
+    new_token = links[1]["token"]
+    assert _invitation_token(a, email) == new_token
+    assert len([o for o in a["outgoing"] if o[0] == "invitation" and o[1] == email]) == 2
     third_start = datetime.strptime(third, "%Y-%m-%dT%H:%M").replace(tzinfo=auto.LOCAL_ZONE)
     assert datetime.fromisoformat(_one("SELECT expires_at FROM interview_links WHERE token=?",
-                                       (token,))["expires_at"]) == third_start + timedelta(hours=8)
+                                       (new_token,))["expires_at"]) == third_start + timedelta(hours=8)
+    import inspect
+    import recruitment  # iptal edilen bağlantı kotadan düşülür: aday için tek mülakat hakkı sayılır
+    assert "'superseded','cancelled'" in inspect.getsource(recruitment.monthly_usage)
+    assert _one("""SELECT COUNT(*) AS n FROM interview_links WHERE application_id=? AND status NOT IN
+        ('superseded','cancelled')""", (app_id,))["n"] == 1
     a["notices"]()
     subjects = [n["subject"] for n in a["sent"]]
     assert subject("appointment_rescheduled") in subjects

@@ -12,6 +12,7 @@ import ats
 import ats_candidate_delete
 import ats_candidate_contact
 import flow_delivery_log
+import hr_flow_cancellations
 import ats_cv_import
 import ik_cv_invites
 from services import invite_email
@@ -141,6 +142,10 @@ async def lifespan(_app):
     hr_flow_screening.initialize_schema()
     hr_flow_decisions.initialize_schema()
     hr_flow_automation.initialize_schema()
+    # 02.12.2026: geçmiş aday randevu iptallerinin süreç kaydı + Kaan Sert adaylıktan çekilme (idempotent).
+    import hr_flow_datafix_20261202
+    datafix = await asyncio.to_thread(hr_flow_datafix_20261202.apply)
+    print("ERNASA_FLOW_DATAFIX_20261202 " + json.dumps(datafix, ensure_ascii=True, sort_keys=True), flush=True)
     # Explicit, one-time ERNASA education demo cleanup. Never enabled by default.
     if os.getenv("ERNASA_TRAINING_DEMO_CLEANUP") == "keep-merve-20261120":
         import training_demo_cleanup_20261120
@@ -1418,7 +1423,8 @@ def refresh_interview_link(application_id: str, body: InterviewLinkRefresh,
         if start < now_local - timedelta(minutes=5) or start > now_local + timedelta(days=60):
             raise HTTPException(422, "Mülakat saati şimdiden itibaren en fazla 60 gün içinde olmalıdır.")
     with recruitment.write(actor.company_id) as cursor:
-        ats.application(cursor, actor, application_id)
+        if ats.application(cursor, actor, application_id)["closure"]:
+            raise HTTPException(409, "Başvuru kapatılmış (ör. aday adaylıktan çekilmiş); yeni mülakat bağlantısı oluşturulmaz.")
         cursor.execute("""SELECT token,status,cv_text FROM interview_links
             WHERE company_id=? AND application_id=? ORDER BY created_at DESC LIMIT 1""",
             (actor.company_id, application_id))
@@ -1443,7 +1449,7 @@ def refresh_interview_link(application_id: str, body: InterviewLinkRefresh,
         source = cursor.fetchone()
         # 1) Eski bağlantı geçersiz (kayıt korunur, kota iadesi için 'superseded').
         cursor.execute("""UPDATE interview_links SET status='superseded' WHERE token=? AND company_id=?
-            AND status IN ('waiting','created','opened','expired')""", (old["token"], actor.company_id))
+            AND status IN ('waiting','created','opened','expired','cancelled')""", (old["token"], actor.company_id))
         if cursor.rowcount != 1:
             raise HTTPException(409, "Mülakat bağlantısı durumu değişti. Ekranı yenileyin.")
         # 2) Yeni gün/saat (AI mülakatı: görüşmeci takvimini meşgul etmez; aynı aday için çakışma engellenir).
@@ -1648,8 +1654,33 @@ def start_booked_flow(actor, application_id, document_id):
             raise HTTPException(409,"Görüşme takvimi değişmiş.")
         return _dispatch_interview_email(token,approved_actor,scheduled_at=appointment["starts_at"])
 
+    reissued = _reissue_after_cancellation(actor, application_id, create, send)
+    if reissued is not None:
+        return reissued
     return selin_workflow.begin(actor, application_id, document_id, UPLOAD_DIRECTORY,
                                 create, send, booked=True)
+
+
+def _reissue_after_cancellation(actor, application_id, create, send):
+    """Aday randevuyu iptal edip yeniden saat seçtiyse: iptal edilen bağlantı yeniden AÇILMAZ; yeni seçilen
+    randevuya bağlı YENİ bir mülakat bağlantısı üretilir ve gönderilir (CV kaynağı ve geçmiş korunur)."""
+    with closing(get_connection()) as db:
+        cursor = db.cursor()
+        cursor.execute("SELECT id FROM selin_cases WHERE company_id=? AND application_id=?",
+                       (actor.company_id, application_id))
+        case = cursor.fetchone()
+        cursor.execute("""SELECT token,status,cv_text FROM interview_links WHERE company_id=? AND application_id=?
+            ORDER BY created_at DESC LIMIT 1""", (actor.company_id, application_id))
+        latest = cursor.fetchone()
+        if not case or not latest or latest["status"] != "cancelled":
+            return None
+        cursor.execute("SELECT document_id FROM ats_interview_cv_sources WHERE company_id=? AND token=?",
+                       (actor.company_id, latest["token"]))
+        source = cursor.fetchone()
+    result = create({"cv_text": latest["cv_text"] or ""}, actor, application_id,
+                    cv_document_id=source["document_id"] if source else None)
+    send(result["interview_id"], actor)
+    return selin_workflow.get_case(actor.company_id, case["id"])
 
 
 WINDOW_NOTICE = (
@@ -1719,8 +1750,13 @@ def booking_page(message, *, form=False, status=200, view=None):
             parts.append('<form method="post" class="card">' + _slot_select(view["slots"], keep=view.get("keep"))
                          + f'<button type="submit">{action}</button></form>')
             if current:
-                parts.append('<form method="post" class="card"><input type="hidden" name="cancel" value="1">'
-                             '<p class="muted">Randevunuzu iptal ederseniz, bağlantınız geçerli olduğu sürece yeni bir saat seçebilirsiniz.</p>'
+                parts.append('<form method="post" class="card" aria-labelledby="cancel-title"><input type="hidden" name="cancel" value="1">'
+                             '<h2 id="cancel-title">Randevuyu iptal et</h2>'
+                             '<p class="muted">Randevunuzu iptal ederseniz mevcut mülakat bağlantınız geçersiz olur. Uygunluk bağlantınız '
+                             'geçerli olduğu sürece yeni bir saat seçebilirsiniz; yeni saat seçerseniz size yeni bağlantı gönderilir. '
+                             'Randevu iptali adaylıktan çekilme anlamına gelmez.</p>'
+                             '<label for="reason">İptal gerekçesi (isteğe bağlı)</label>'
+                             '<textarea id="reason" name="reason" maxlength="500" rows="2"></textarea>'
                              '<button type="submit" class="secondary">Randevuyu iptal et</button></form>')
         return candidate_page("Mülakat için gün ve saat seçimi", "".join(parts), status=status)
     fields = (
@@ -1779,13 +1815,13 @@ def flow_booking_page(token: str, request: Request):
 
 @app.post("/mulakat-uygunluk/{token}")
 def flow_confirm_booking(token: str, request: Request, starts_at: str = Form("", max_length=16),
-                         cancel: str = Form("", max_length=1)):
+                         cancel: str = Form("", max_length=1), reason: str = Form("", max_length=500)):
     portal = portal_access.portal_for(request)
     if not portal or not __import__("re").fullmatch(r"[A-Za-z0-9_-]{43}",token):
         raise HTTPException(404)
     try:
         if cancel == "1":
-            hr_flow_automation.change(token,portal.slug,cancel=True)
+            hr_flow_automation.change(token,portal.slug,cancel=True,reason=reason)
         elif not starts_at:
             raise HTTPException(422,"Geçerli bir gün ve saat seçin.")
         else:
@@ -1821,7 +1857,31 @@ def flow_tracking_page(token: str):
                  '<button type="submit">Talebi gönder</button>'
                  '<p class="muted">Teknik bir sorun yaşarsanız alternatif katılım için bu formu kullanabilirsiniz. '
                  'Talepleriniz işe alım kararını etkilemez. İşe alım kararlarını yapay zekâ vermez.</p></form>')
+    if data["state"] != "withdrawn":
+        parts.append(f'<form method="post" action="/basvuru-takip/{escape(token)}/cekil" class="card" aria-labelledby="wd">'
+                     '<h2 id="wd">Adaylık sürecinden çekil</h2>'
+                     '<p class="muted">Bu işlem yalnızca randevunuzu değil, bu pozisyondaki başvurunuzu sonlandırır. '
+                     'Yalnızca randevu saatinizi değiştirmek veya iptal etmek istiyorsanız mülakat saat seçim sayfanızı kullanın.</p>'
+                     '<label for="wd-reason">Gerekçe (isteğe bağlı)</label>'
+                     '<textarea id="wd-reason" name="reason" maxlength="1000" rows="2"></textarea>'
+                     '<label><input type="checkbox" name="confirm" value="1" required style="width:auto;min-height:0"> '
+                     'Bu pozisyon için adaylık sürecinden çekilmek istediğimi onaylıyorum.</label>'
+                     '<button type="submit" class="secondary">Adaylıktan çekil</button></form>')
     return candidate_page("Başvuru takibi", "".join(parts))
+
+
+@app.post("/basvuru-takip/{token}/cekil")
+def flow_tracking_withdraw(token: str, reason: str = Form("", max_length=1000), confirm: str = Form("", max_length=1)):
+    if not __import__("re").fullmatch(r"[A-Za-z0-9_-]{43}",token):
+        raise HTTPException(404)
+    try:
+        hr_flow_cancellations.candidate_withdraw(token, reason, confirm)
+    except HTTPException as error:
+        return candidate_page("Başvuru takibi", f'<p role="alert">{escape(str(error.detail))}</p>'
+                              f'<p><a href="/basvuru-takip/{escape(token)}">Takip sayfasına dön</a></p>', status=error.status_code)
+    return candidate_page("Başvuru takibi", '<p role="status" class="ok">Adaylık sürecinden çekildiniz. Bilginiz İK ekibine '
+                          'iletildi. Başvuru kayıtlarınız KVKK kapsamındaki saklama süresince korunur.</p>'
+                          f'<p><a href="/basvuru-takip/{escape(token)}">Takip sayfasına dön</a></p>')
 
 
 @app.post("/basvuru-takip/{token}")
@@ -1835,6 +1895,26 @@ def flow_tracking_request(token: str, request: Request, kind: str = Form(..., ma
         return candidate_page("Başvuru takibi", f'<p role="alert">{escape(str(error.detail))}</p>', status=error.status_code)
     return candidate_page("Başvuru takibi", f'<p role="status" class="ok">{escape(result["notice"])}</p>'
                           f'<p><a href="/basvuru-takip/{escape(token)}">Takip sayfasına dön</a></p>')
+
+
+@app.get("/api/ik/flow/hr-notifications")
+def flow_hr_notifications(actor: portal_access.Actor = Depends(require_combined)):
+    return hr_flow_cancellations.list_notifications(actor)
+
+
+@app.post("/api/ik/flow/hr-notifications/{notification_id}/read")
+def flow_hr_notification_read(notification_id: str, actor: portal_access.Actor = Depends(require_combined)):
+    if not __import__("re").fullmatch(r"[a-f0-9]{32}", notification_id):
+        raise HTTPException(404, "Bildirim bulunamadı.")
+    return hr_flow_cancellations.mark_read(actor, notification_id)
+
+
+@app.post("/api/ik/flow/applications/{application_id}/withdraw")
+def flow_application_withdraw(application_id: str, body: hr_flow_cancellations.WithdrawRequest,
+                              actor: portal_access.Actor = Depends(require_combined)):
+    """Adayın (e-posta/telefon gibi başka kanaldan) adaylıktan çekildiğini İK kaydeder. CV/ATS/mülakat korunur."""
+    require_manager(actor)
+    return hr_flow_cancellations.hr_withdraw(actor, application_id, body)
 
 
 @app.get("/api/ik/flow/positions/{position_id}/automation")
@@ -2267,6 +2347,8 @@ def get_interview_link(token: str, company_id: int | None = Depends(portal_acces
         status = interview["status"]
         if status == "superseded":
             raise HTTPException(status_code=410, detail="Bu mülakat bağlantısı İK tarafından yenilendi. Lütfen e-postanıza gönderilen en güncel bağlantıyı kullanın.")
+        if status == "cancelled":
+            raise HTTPException(status_code=410, detail="Bu mülakat randevusu iptal edildi ve bağlantı geçersiz kılındı. Yeni bir saat seçtiyseniz e-postanıza gönderilen en güncel bağlantıyı kullanın.")
         pending = status in ("waiting", "created", "opened")
         window = portal_interviews.availability(cursor, interview, company_id) if pending else None
         expired = status == "expired" or (pending and
@@ -2328,6 +2410,8 @@ def mark_interview_opened(token: str, company_id: int | None = Depends(portal_ac
         status = interview["status"]
         if status == "superseded":
             raise HTTPException(status_code=410, detail="Bu mülakat bağlantısı İK tarafından yenilendi. Lütfen e-postanıza gönderilen en güncel bağlantıyı kullanın.")
+        if status == "cancelled":
+            raise HTTPException(status_code=410, detail="Bu mülakat randevusu iptal edildi ve bağlantı geçersiz kılındı. Yeni bir saat seçtiyseniz e-postanıza gönderilen en güncel bağlantıyı kullanın.")
         pending = status in ("waiting", "created", "opened")
         window = portal_interviews.availability(cursor, interview, company_id) if pending else None
         if status == "expired" or (pending and
@@ -2364,6 +2448,8 @@ def start_interview(token: str, company_id: int | None = Depends(portal_access.c
         status = interview["status"]
         if status == "superseded":
             raise HTTPException(status_code=410, detail="Bu mülakat bağlantısı İK tarafından yenilendi. Lütfen e-postanıza gönderilen en güncel bağlantıyı kullanın.")
+        if status == "cancelled":
+            raise HTTPException(status_code=410, detail="Bu mülakat randevusu iptal edildi ve bağlantı geçersiz kılındı. Yeni bir saat seçtiyseniz e-postanıza gönderilen en güncel bağlantıyı kullanın.")
         if status == "completed":
             raise HTTPException(status_code=409, detail="Bu mülakat zaten tamamlandı.")
         if status == "expired":

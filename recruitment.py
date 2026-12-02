@@ -240,7 +240,7 @@ def monthly_usage(cursor, actor):
         raise HTTPException(503, 'Mülakat kota dönemi doğrulanamadı.')
     cursor.execute("""SELECT COUNT(*) AS usage FROM interview_links
         WHERE company_id=? AND created_at>=? AND created_at<? AND expires_at IS NOT NULL
-            AND (status IS NULL OR status<>'superseded')""",
+            AND (status IS NULL OR status NOT IN ('superseded','cancelled'))""",
         (actor.company_id, *actor.month_bounds))
     return cursor.fetchone()['usage']
 
