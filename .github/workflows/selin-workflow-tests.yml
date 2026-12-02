@@ -31,6 +31,9 @@ on:
       - 'academy_*.py'
       - 'academy_*.html'
       - 'tests/test_academy_*.py'
+      - 'hr_flow_cancellations.py'
+      - 'hr_flow_datafix_20261202.py'
+      - 'tests/test_hr_flow_cancellation*.py'
       - '.github/workflows/selin-workflow-tests.yml'
   workflow_dispatch:
 jobs:
@@ -67,6 +70,8 @@ jobs:
           tests/test_academy_results.py tests/test_academy_results_browser.py
           tests/test_academy_assignments.py tests/test_academy_audio.py tests/test_academy_video.py
           tests/test_academy_v9_integration.py
+          tests/test_hr_flow_cancellation.py tests/test_hr_flow_cancellation_browser.py
+          tests/test_control_hr_recipients.py
       - run: node --check frontend/ats_suite.js
       - run: node --check frontend/saas_portal.js
       - run: node --check frontend/hr_decision_center.js

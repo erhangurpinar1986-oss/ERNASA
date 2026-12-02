@@ -222,3 +222,12 @@
 .hdc .hdc-delivery h4 { color: #9b2c22; margin: 0 0 6px; }
 .hdc .hdc-delivery .hdc-actions { display: flex; flex-wrap: wrap; gap: 8px; margin-top: 8px; }
 .hdc .hdc-row-alert { display: block; margin-top: 4px; }
+
+/* İK bildirimleri (randevu iptali / adaylıktan çekilme) */
+.hdc .hdc-badge { display: inline-block; min-width: 1.4em; padding: 0 .35em; border-radius: 1em; background: #c0392b; color: #fff; font-size: .8rem; text-align: center; }
+.hdc .hdc-badge[hidden] { display: none; }
+.hdc .hdc-notices { margin: 8px 0; max-height: 360px; overflow: auto; }
+.hdc .hdc-notice-list { list-style: none; padding: 0; margin: 0; }
+.hdc .hdc-notice-list li { border-bottom: 1px solid #e3e9f1; padding: 8px 0; }
+.hdc .hdc-notice-list li.hdc-unread b { color: #9b2c22; }
+.hdc .hdc-notice-list .hdc-actions { display: flex; gap: 8px; flex-wrap: wrap; }

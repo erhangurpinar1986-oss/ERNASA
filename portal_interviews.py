@@ -186,6 +186,8 @@ def start(token, tenant, deadline_passed, intro, generate):
         status = interview['status']
         if status == 'superseded':
             raise HTTPException(410, 'Bu mülakat bağlantısı İK tarafından yenilendi. Lütfen e-postanıza gönderilen en güncel bağlantıyı kullanın.')
+        if status == 'cancelled':
+            raise HTTPException(410, 'Bu mülakat randevusu iptal edildi ve bağlantı geçersiz kılındı. Yeni bir saat seçtiyseniz e-postanıza gönderilen en güncel bağlantıyı kullanın.')
         if status == 'completed':
             raise HTTPException(409, 'Bu mülakat zaten tamamlandı.')
         if status == 'expired' or (status in ('waiting','created','opened') and (window['state']=='expired' if window else deadline_passed(interview))):

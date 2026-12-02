@@ -20,11 +20,13 @@
     const STAGES = {new: "Yeni Başvuru", screening: "Ön Eleme", shortlist: "Kısa Liste", interview: "Görüşme",
         evaluation: "Değerlendirme", offer: "Teklif", hired: "İşe Alındı"};
     const STATE_TONE = {awaiting_hr: "warn", approved: "ok", hired: "ok", rejected: "fail", closed: "muted",
-        second_interview: "info", training_assigned: "teal", availability_failed: "fail"};
+        second_interview: "info", training_assigned: "teal", availability_failed: "fail",
+        appointment_cancelled: "warn", interview_missed: "fail", withdrawn: "muted"};
     const AGGREGATE = [["", "Tümü"], ["awaiting_hr", "Karar bekliyor"], ["active", "Süreçte"],
         ["second_interview", "İkinci görüşme"], ["training_assigned", "Eğitimde"], ["approved", "Onaylandı"],
         ["rejected", "Reddedildi"]];
     const ACTIVE = ["application", "ats_done", "permission_pending", "availability_pending", "availability_failed", "availability_sent",
+        "appointment_cancelled", "interview_missed",
         "appointment_selected", "interview_invited", "interview_opened", "interview_in_progress", "report_pending"];
 
     function el(tag, attrs = {}, ...children) {
@@ -94,7 +96,8 @@
     }
     // Mülakat bağlantısını yenile: eski bağlantı geçersiz (silinmez), yeni bağlantı + isteğe bağlı yeni gün/saat.
     const LINK_STATUS = {waiting: "Bekliyor", created: "Oluşturuldu", opened: "Aday açtı", started: "Mülakat başladı",
-        completed: "Tamamlandı", expired: "Süresi doldu", superseded: "Yenilendi (geçersiz)"};
+        completed: "Tamamlandı", expired: "Süresi doldu", superseded: "Yenilendi (geçersiz)",
+        cancelled: "Randevu iptal edildi (geçersiz)"};
     function linkCard(d) {
         const i = d.interview;
         const card = el("section", {class: "hdc-card hdc-linkcard", "aria-labelledby": "hdc-link-title"},
@@ -163,7 +166,11 @@
             el("div", {class: "hdc-title"}, el("strong", {text: "ERNASA HR FLOW · İK Karar Merkezi"}),
                 el("span", {class: "hdc-muted", text: "Nihai karar yetkili İK yöneticisine aittir."})),
             counters,
+            el("button", {type: "button", class: "hdc-btn hdc-bell", "aria-expanded": "false", "aria-controls": "hdc-notices",
+                onclick: e => toggleNotices(e.currentTarget)}, "🔔 Bildirimler ", el("span", {class: "hdc-badge", text: "0"})),
             el("button", {type: "button", class: "hdc-btn", onclick: () => load(true)}, "Yenile"));
+        const noticesBox = el("section", {class: "hdc-card hdc-notices", id: "hdc-notices", hidden: "",
+            "aria-label": "İK bildirimleri"});
         const left = el("section", {class: "hdc-panel hdc-left", "aria-label": "Aday listesi"});
         const center = el("section", {class: "hdc-panel hdc-center", "aria-label": "Aday değerlendirmesi"});
         const right = el("aside", {class: "hdc-panel hdc-right", "aria-label": "İK karar ve işlem alanı"});
@@ -174,7 +181,40 @@
         const listBox = el("div", {class: "hdc-list", role: "list"});
         left.append(el("div", {class: "hdc-list-tools"}, search, filter), listBox);
         const live = el("div", {class: "hdc-sr", "aria-live": "polite"});
-        shell.append(tools, el("div", {class: "hdc-grid"}, left, center, right), live);
+        shell.append(tools, noticesBox, el("div", {class: "hdc-grid"}, left, center, right), live);
+
+        // İK bildirimleri: randevu iptali ve adaylıktan çekilme (panel içi; e-posta ayrıca gönderilir)
+        async function loadNotices() {
+            try {
+                const n = await request("flow/hr-notifications");
+                state.notices = n;
+                const badge = tools.querySelector(".hdc-badge");
+                badge.textContent = String(n.unread);
+                badge.hidden = !n.unread;
+                if (!noticesBox.hidden) drawNotices();
+            } catch (error) { /* bildirimler okunamazsa karar merkezi çalışmaya devam eder */ }
+        }
+        function drawNotices() {
+            const items = (state.notices && state.notices.items) || [];
+            noticesBox.replaceChildren(el("h3", {text: "İK bildirimleri"}),
+                items.length ? el("ul", {class: "hdc-notice-list"}, items.map(n => el("li", {class: n.read_at ? "hdc-read" : "hdc-unread"},
+                    el("b", {text: (n.read_at ? "" : "● ") + n.title}), el("p", {text: n.body}),
+                    el("p", {class: "hdc-muted", text: when(n.created_at) + " · E-posta: " + ({sent: "gönderildi", pending: "kuyrukta",
+                        sending: "gönderiliyor", failed: "gönderilemedi", not_required: "gerekmedi"}[n.email_status] || n.email_status)}),
+                    el("div", {class: "hdc-actions"},
+                        el("button", {type: "button", class: "hdc-btn", onclick: async () => { await markRead(n); await select(n.application_id); }}, "Adayı aç"),
+                        n.read_at ? null : el("button", {type: "button", class: "hdc-btn", onclick: () => markRead(n)}, "Okundu"))))) :
+                    el("p", {class: "hdc-muted", text: "Bildirim yok."}));
+        }
+        async function markRead(n) {
+            if (!n.read_at) { try { await post("flow/hr-notifications/" + encodeURIComponent(n.id) + "/read", {}); } catch (e) {} }
+            await loadNotices();
+        }
+        function toggleNotices(button) {
+            noticesBox.hidden = !noticesBox.hidden;
+            button.setAttribute("aria-expanded", String(!noticesBox.hidden));
+            if (!noticesBox.hidden) drawNotices();
+        }
         root.replaceChildren(shell);
         center.append(el("div", {class: "hdc-empty"}, el("h3", {text: "Aday seçilmedi"}),
             el("p", {text: "Soldaki listeden bir aday seçin."})));
@@ -231,6 +271,7 @@
         async function load(keep = true) {
             try {
                 state.data = await request("flow/decision-center");
+                loadNotices();
                 drawCounters();
                 drawList();
                 fitHeight();
@@ -272,7 +313,7 @@
                         ? el("p", {}, atsLine(d.ats), el("br"), el("span", {class: "hdc-muted", text: d.ats.reason || "Analiz tamamlandı."}))
                         : el("p", {class: "hdc-muted", text: "ATS ön değerlendirme kaydı yok."})),
                     el("div", {class: "hdc-card"}, el("h4", {text: "Mülakat durumu"}),
-                        el("p", {text: d.interview ? (d.interview.status === "completed" ? "Mülakat tamamlandı." : "Durum: " + d.interview.status)
+                        el("p", {text: d.interview ? (d.interview.status === "completed" ? "Mülakat tamamlandı." : "Durum: " + (LINK_STATUS[d.interview.status] || d.interview.status))
                             : "Mülakat bağlantısı oluşturulmadı."}))),
                     el("h4", {text: "AI mülakat değerlendirmesi"}),
                     reportBlock(r, d.interview?.status),
@@ -386,6 +427,12 @@
                     steps, ...extra,
                     el("h4", {text: "ATS aşama geçişleri"}), table(["Önceki", "Sonraki", "Kapanış", "Kullanıcı", "Zaman"],
                         d.stage_events.map(s => [STAGES[s.previous] || s.previous, STAGES[s.next] || s.next, s.closure || "—", "#" + s.user_id, when(s.occurred_at)])),
+                    el("h4", {text: "Randevu iptalleri ve adaylıktan çekilme"}),
+                    d.withdrawal ? el("p", {class: "hdc-error", text: "Aday adaylıktan çekildi · " + d.withdrawal.source_label + " · " +
+                        when(d.withdrawal.reported_at) + (d.withdrawal.reason ? " · Gerekçe: " + d.withdrawal.reason : "")}) : null,
+                    table(["İptal zamanı", "İptal eden", "Randevu", "Gerekçe", "Bağlantı"],
+                        (d.cancellations || []).slice().reverse().map(c => [when(c.cancelled_at), c.source_label, when(c.starts_at),
+                            c.reason || "Belirtilmedi", c.invalidated_links ? "Geçersiz kılındı" : "—"])),
                     el("h4", {text: "Aday bilgisi değişiklikleri"}), table(["Zaman", "Kullanıcı", "Değişiklik", "Tekrar gönderim"],
                         (d.contact_history || []).slice().reverse().map(h => [when(h.created_at), "#" + h.user_id,
                             h.changes.length ? h.changes.map(c => c.label + ": " + (c.old || "—") + " → " + (c.new || "—")).join(" · ") : "Bilgi değişmedi",
@@ -524,6 +571,8 @@
                         el("p", {class: "hdc-muted", text: a.position + " · " + (a.email || "e-posta yok") + (a.phone ? " · " + a.phone : "")}),
                         d.can_edit_contact ? el("button", {type: "button", class: "hdc-btn hdc-edit-contact", onclick: openContactEdit},
                             "Aday Bilgilerini Düzenle") : null,
+                        d.can_withdraw ? el("button", {type: "button", class: "hdc-btn hdc-edit-contact", onclick: openWithdraw},
+                            "Adaylıktan çekildi olarak kaydet") : null,
                         el("p", {}, pill(d.state_label, STATE_TONE[d.state]), " ",
                             el("span", {class: "hdc-muted", text: "ATS aşaması: " + (STAGES[a.stage] || a.stage) + (d.closure_label ? " · " + d.closure_label : "")}))),
                     el("div", {class: "hdc-scores"},
@@ -635,6 +684,23 @@
                     el("p", {class: "hdc-muted", text: "Yeniden gönderimi yalnızca İK yöneticisi yapabilir."}),
                 !d.invitation_resend && d.can_edit_contact ? el("p", {class: "hdc-muted", text: "Bu aday için yeniden gönderilebilecek açık bir davet yok."}) : null,
                 out);
+        }
+
+        // Adaylıktan çekilme (aday başka kanaldan bildirdiyse). Randevu iptalinden ayrıdır; kayıtlar korunur.
+        function openWithdraw() {
+            const a = state.detail.application;
+            const reason = el("textarea", {name: "reason", maxlength: "1000", rows: "3"});
+            const day = el("input", {type: "date", name: "reported_on"});
+            dialog("Adaylıktan çekildi olarak kaydet", el("div", {},
+                el("p", {text: a.name + " için başvuru 'Aday çekildi' olarak kapatılır. Planlı görüşmeler iptal edilir, başlamamış mülakat " +
+                    "bağlantısı geçersiz kılınır ve adaya giden bekleyen e-postalar durdurulur. CV, ATS ve mülakat geçmişi korunur; adaya e-posta gönderilmez."}),
+                label("Gerekçe / adayın bildirimi", reason), label("Adayın bildirdiği tarih (isteğe bağlı)", day)),
+                "Kaydet", "hdc-reject", async f => {
+                    await post("flow/applications/" + encodeURIComponent(a.id) + "/withdraw",
+                        {reason: f.get("reason") || "", reported_on: f.get("reported_on") || null});
+                    state.flash = "Aday adaylıktan çekildi olarak kaydedildi. Kayıtlar korunuyor.";
+                    await load(true);
+                });
         }
 
         // Aday Bilgilerini Düzenle: aynı aday kaydı güncellenir; CV, ATS ve mülakat geçmişi korunur.
