@@ -172,6 +172,8 @@ def initialize_schema():
             last_activity_at TEXT
         )""")
         db.commit()
+    import academy_results  # sonuç/deneme tabloları atama tablolarıyla birlikte hazır olur (yalnız ek tablolar)
+    academy_results.initialize_schema()
 
 
 def _actor(request: Request, write: bool = False):
@@ -454,7 +456,7 @@ def list_assignments(request: Request):
     company_id,_=_actor(request)
     with closing(get_connection()) as db:
         c=db.cursor()
-        query = """SELECT i.recipient,i.created_at,i.expires_at,
+        query = """SELECT a.token_hash,i.recipient,i.created_at,i.expires_at,
                     a.program_id,a.modules_json,p.state_json
                     FROM ernasa_training_assignments a
                     JOIN ernasa_training_invites i ON i.token_hash=a.token_hash
@@ -463,7 +465,10 @@ def list_assignments(request: Request):
                     ORDER BY i.created_at DESC LIMIT 50"""
         c.execute(query,(company_id,))
         assignments=[]
-        for row in c.fetchall():
+        rows=c.fetchall()
+        import academy_results
+        results=academy_results.summaries(c,[r["token_hash"] for r in rows if r["program_id"]=="ernasa_v9"])
+        for row in rows:
             modules=json.loads(row["modules_json"])
             progress=json.loads(row["state_json"]) if row["state_json"] else {}
             done=progress.get("done",{})
@@ -472,7 +477,9 @@ def list_assignments(request: Request):
                 "recipient":row["recipient"],"program_id":row["program_id"],
                 "module_ids":modules,"created_at":row["created_at"],
                 "expires_at":row["expires_at"],
-                "completed_lessons":completed,"total_lessons":len(modules)
+                "completed_lessons":completed,"total_lessons":len(modules),
+                "ref":row["token_hash"] if row["program_id"]=="ernasa_v9" else None,
+                "result":results.get(row["token_hash"])
             })
         return {"assignments":assignments}
 
@@ -493,6 +500,11 @@ def assigned_modules(token):
 class V9ProgressState(BaseModel):
     done: dict[str, bool] = Field(default_factory=dict)
     answers: dict[str, dict[str, int]] = Field(default_factory=dict)
+    # Sayfa yenilense veya cihaz değişse de kaybolmaması için (isteğe bağlı; eski istemciler göndermez).
+    notes: dict[str, str] = Field(default_factory=dict)
+    wrong: dict[str, int] = Field(default_factory=dict)
+    labs: dict[str, int | bool | str] = Field(default_factory=dict)
+    role_replies: int = Field(default=0, ge=0, le=10000)
 
 
 @router.get("/api/egitim/ik/takip")
@@ -502,7 +514,7 @@ def training_tracking(request: Request):
     now = datetime.now(timezone.utc)
     with closing(get_connection()) as db:
         cursor = db.cursor()
-        cursor.execute("""SELECT i.recipient,i.email,i.created_at,i.expires_at,i.revoked,
+        cursor.execute("""SELECT a.token_hash,i.recipient,i.email,i.created_at,i.expires_at,i.revoked,
                 a.program_id,a.modules_json,p.state_json,p.updated_at,
                 act.opened_at,act.started_at,act.last_activity_at
             FROM ernasa_training_assignments a
@@ -512,7 +524,10 @@ def training_tracking(request: Request):
             WHERE a.company_id IS NOT DISTINCT FROM ?
             ORDER BY i.created_at DESC LIMIT 200""", (company_id,))
         records = []
-        for row in cursor.fetchall():
+        rows = cursor.fetchall()
+        import academy_results
+        results = academy_results.summaries(cursor, [r["token_hash"] for r in rows if r["program_id"] == "ernasa_v9"])
+        for row in rows:
             modules = json.loads(row["modules_json"])
             is_v9 = row["program_id"] == "ernasa_v9"
             state = json.loads(row["state_json"]) if is_v9 and row["state_json"] else {}
@@ -553,6 +568,8 @@ def training_tracking(request: Request):
                 "status": status, "completed_lessons": completed,
                 "total_lessons": total, "percent": round(100 * completed / total) if is_v9 and total else None,
                 "answered_questions": answered, "is_self_reported": is_v9,
+                "ref": row["token_hash"] if is_v9 else None,
+                "result": results.get(row["token_hash"]),
                 "lessons": [
                     {"id": mid,
                      "title": (V9_MODULE_TITLES if is_v9 else LEGACY_MODULE_TITLES).get(mid, mid),
@@ -644,8 +661,33 @@ def v9_write_progress(token: str, state: V9ProgressState):
         if len(answers)>5 or any(not str(index).isdigit() or int(index)>4 or not 0<=value<=9
                                  for index,value in answers.items()):
             raise HTTPException(422, "Sınav yanıtı geçersiz.")
-    payload = json.dumps(state.model_dump(),ensure_ascii=False)
-    if len(payload.encode("utf-8"))>24000:
+    if any(key not in known for key in state.notes) or any(len(text) > 8000 for text in state.notes.values()):
+        raise HTTPException(422, "Uygulama yanıtı geçersiz.")
+    if any(key not in known for key in state.wrong) or any(not 0 <= v <= 10000 for v in state.wrong.values()):
+        raise HTTPException(422, "Deneme sayısı geçersiz.")
+    allowed_labs = {"ik", "customer", "offer", "approval", "offerPresented"}
+    if any(key not in allowed_labs for key in state.labs) or any(isinstance(v, str) and len(v) > 20 for v in state.labs.values()):
+        raise HTTPException(422, "Simülasyon verisi geçersiz.")
+    dumped = state.model_dump()
+    for key in ("notes", "wrong", "labs"):  # eski istemcinin kaydı yenisinin verisini silmesin
+        if not dumped[key]:
+            dumped.pop(key)
+    if not dumped["role_replies"]:
+        dumped.pop("role_replies")
+    with closing(get_connection()) as db:
+        digest, _ = ernasa_training._invite(db, token)
+        row = db.cursor().execute("SELECT state_json FROM ernasa_training_v9_progress WHERE token_hash=?",
+                                  (digest,)).fetchone()
+    if row:
+        try:
+            previous = json.loads(row["state_json"])
+        except ValueError:
+            previous = {}
+        for key in ("notes", "wrong", "labs", "role_replies"):
+            if key not in dumped and key in previous:
+                dumped[key] = previous[key]
+    payload = json.dumps(dumped,ensure_ascii=False)
+    if len(payload.encode("utf-8"))>480000:
         raise HTTPException(413, "İlerleme kaydı çok büyük.")
     with closing(get_connection()) as db:
         digest, _ = ernasa_training._invite(db, token)
