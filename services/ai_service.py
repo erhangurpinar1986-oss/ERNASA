@@ -249,25 +249,3 @@ KURALLAR:
         )
 
     return hr_flow_report.normalize(response.output_text.strip())
-
-
-def ai_configured():
-    """Gerçek AI çağrısı yapılabilir mi (anahtar yoksa eğitim değerlendirmesi beklemeye alınır)."""
-    return client is not None and bool(os.getenv("OPENAI_API_KEY"))
-
-
-def evaluate_training(prompt: str) -> str:
-    """ERNASA Akademi eğitim performansı değerlendirmesi (JSON metni döndürür; doğrulama çağıran tarafta)."""
-    with ai_slot():
-        response = client.with_options(timeout=120, max_retries=0).responses.create(
-            model=os.getenv("ERNASA_TRAINING_EVAL_MODEL", "gpt-5"), input=prompt)
-    return response.output_text.strip()
-
-
-def transcribe_recording(data: bytes, media_type: str, filename: str) -> str:
-    """Sunum kaydının konuşma dökümü (yalnız ses içeriği; görüntü analiz edilmez)."""
-    with ai_slot():
-        response = client.with_options(timeout=180, max_retries=0).audio.transcriptions.create(
-            model=os.getenv("ERNASA_TRANSCRIBE_MODEL", "whisper-1"),
-            file=(filename, data, media_type), language="tr")
-    return (getattr(response, "text", "") or "").strip()

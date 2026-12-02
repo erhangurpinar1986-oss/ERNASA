@@ -551,16 +551,11 @@ def _training_for(cursor, tenant, token_hashes):
         WHERE a.company_id=? AND a.token_hash IN ({_in_clause(token_hashes)})
         ORDER BY a.created_at""", (tenant, *token_hashes))
     result = []
-    rows = cursor.fetchall()
-    import academy_results
-    summaries = academy_results.summaries(cursor, [r["token_hash"] for r in rows if r["program_id"] == "ernasa_v9"])
-    for row in rows:
+    for row in cursor.fetchall():
         modules = json.loads(row["modules_json"])
         state = json.loads(row["state_json"]) if row["state_json"] else {}
         done = state.get("done", {})
         result.append({
-            "ref": row["token_hash"] if row["program_id"] == "ernasa_v9" else None,
-            "result": summaries.get(row["token_hash"]),
             "program_id": row["program_id"],
             "modules": [{"id": m, "title": academy_assignments.MODULE_TITLES.get(m, m), "done": done.get(m) is True}
                         for m in modules],
