@@ -19,7 +19,6 @@ th{color:#435c74;background:#f6f9fc}td small{display:block;color:#5b7285}
 details{margin:5px 0}details summary{cursor:pointer;color:#163f6b;font-weight:600}
 .lesson-list{padding:10px 0;display:grid;grid-template-columns:repeat(auto-fit,minmax(250px,1fr));gap:6px}
 .lesson{border:1px solid #e1e8f0;border-radius:8px;padding:8px 10px}.ok{color:#176d40}
-.report-link{display:inline-block;margin-top:6px;border:1px solid #133d66;border-radius:8px;padding:6px 10px;color:#133d66;font-weight:600;text-decoration:none}
 @media(max-width:600px){h1{font-size:22px}section{padding:12px}table{min-width:660px}}
 </style></head><body>
 <h1>ERNASA İK · Eğitim Takip</h1>
@@ -31,8 +30,7 @@ details{margin:5px 0}details summary{cursor:pointer;color:#163f6b;font-weight:60
 <option value="in_progress">Devam ediyor</option><option value="completed">Tamamlandı</option>
 <option value="expired">Süresi doldu</option><option value="revoked">İptal edildi</option>
 <option value="untracked">Eski eğitim (takip yok)</option></select></div>
-<p id="message" class="note" role="status" aria-live="polite"></p>
-<div id="resultNotice" role="status" aria-live="polite" hidden style="background:#fff7e8;border:1px solid #f0d49b;border-radius:10px;padding:10px 12px;margin-top:8px"></div></section>
+<p id="message" class="note" role="status" aria-live="polite"></p></section>
 <section class="stats" id="stats" aria-label="Eğitim özeti"></section>
 <section><h2>Katılımcı eğitim kayıtları</h2><div class="table-wrap">
 <table><thead><tr><th>Katılımcı</th><th>Eğitim durumu</th><th>Ders ilerlemesi</th><th>Bağlantı açılışı / derslere geçiş</th><th>Son etkinlik</th><th>Davet son tarihi</th><th>Dersler</th></tr></thead>
@@ -66,13 +64,7 @@ function draw(){
   const details=document.createElement('details');const summary=document.createElement('summary');
   summary.textContent=x.is_self_reported?'Ders ayrıntısı':'Takip bulunmuyor';details.append(summary);
   if(x.is_self_reported){const list=document.createElement('div');list.className='lesson-list';for(const lesson of x.lessons){const entry=document.createElement('div');entry.className='lesson'+(lesson.completed?' ok':'');entry.textContent=(lesson.completed?'✓ ':'○ ')+lesson.title;list.append(entry);}details.append(list);}
-  td.append(details);
-  if(x.ref){const link=document.createElement('a');link.href='/egitim-sonuc/'+encodeURIComponent(x.ref);link.className='report-link';
-   link.textContent='Eğitim Sonuç Raporu';td.append(link);
-   const info=document.createElement('small');
-   info.textContent=x.result?((x.result.new?'● Yeni · ':'')+(x.result.status==='finalized'?'Sonuçlandırıldı · '+x.result.report_no:'Yeniden açıldı')):'Aday henüz sonuçlandırmadı';
-   td.append(info);}
-  tr.append(td);$('rows').append(tr);
+  td.append(details);tr.append(td);$('rows').append(tr);
  }
 }
 async function load(){
@@ -86,13 +78,6 @@ async function load(){
  }catch(error){$('message').textContent='Eğitim takibi yüklenemedi: '+error.message;}
  finally{$('reload').disabled=false;}
 }
-async function notices(){
- try{const r=await fetch('/api/egitim/ik/sonuc-bildirimleri',{credentials:'same-origin',cache:'no-store'});if(!r.ok)return;
-  const j=await r.json();const box=$('resultNotice');box.replaceChildren();box.hidden=!j.count;
-  if(j.count){const b=document.createElement('b');b.textContent=j.count+' yeni Eğitim Sonuç Raporu: ';box.append(b);
-   j.items.forEach((x,i)=>{const a=document.createElement('a');a.href='/egitim-sonuc/'+encodeURIComponent(x.ref);a.textContent=x.candidate+' ('+x.report_no+')';box.append(a);if(i<j.items.length-1)box.append(' · ');});}
- }catch(e){}
-}
-$('reload').onclick=()=>{load();notices();};$('search').oninput=draw;$('filter').onchange=draw;load();notices();
+$('reload').onclick=load;$('search').oninput=draw;$('filter').onchange=draw;load();
 setInterval(()=>{if(document.visibilityState==='visible')load()},60000);
 </script></body></html>

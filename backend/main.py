@@ -6,7 +6,6 @@ import partner_interview
 import academy_audio
 import academy_assignments
 import academy_video
-import academy_results
 import ernasa_training
 import candidate_experience
 import ats
@@ -137,7 +136,6 @@ async def lifespan(_app):
     academy_audio.initialize_schema()
     academy_assignments.initialize_schema()
     academy_video.initialize_schema()
-    academy_results.initialize_schema()
     selin_workflow.initialize_schema()
     ats_public_cv.initialize_schema()
     hr_flow_contacts.initialize_schema()
@@ -172,19 +170,6 @@ async def lifespan(_app):
     except Exception:
         print("ERNASA_EMAIL_PROVIDER_DIAGNOSTIC probe_unavailable",flush=True)
     stop = asyncio.Event()
-    selftest = None
-    if os.getenv("ERNASA_ACADEMY_AI_SELFTEST") == "synthetic-20261202":
-        # Akademi V9 canlıya geçiş: gerçek AI servislerinin SENTETİK veriyle tek seferlik doğrulaması
-        # (veritabanına yazmaz, e-posta göndermez; açılışı bekletmez).
-        import academy_ai_selftest
-
-        async def _academy_selftest():
-            try:
-                result = await asyncio.to_thread(academy_ai_selftest.run)
-            except Exception as error:
-                result = {"error": type(error).__name__}
-            print("ERNASA_ACADEMY_AI_SELFTEST " + json.dumps(result, ensure_ascii=True, sort_keys=True), flush=True)
-        selftest = asyncio.create_task(_academy_selftest())
     with render_gateway.start_control() as control_server:
         _app.state.control_server = control_server
         workers = [
@@ -194,7 +179,6 @@ async def lifespan(_app):
             asyncio.create_task(interview_assessments.worker(generate_job_fit_analysis,stop)),
             asyncio.create_task(selin_workflow.worker(stop)),
             asyncio.create_task(hr_flow_automation.worker(stop)),
-            asyncio.create_task(academy_results.worker(stop)),
         ]
         try:
             yield
@@ -215,7 +199,6 @@ app.include_router(candidate_experience.router)
 app.include_router(academy_audio.router)
 app.include_router(academy_assignments.router)
 app.include_router(academy_video.router)
-app.include_router(academy_results.router)
 
 
 @app.exception_handler(AIBusyError)

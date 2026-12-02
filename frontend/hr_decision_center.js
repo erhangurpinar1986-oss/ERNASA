@@ -456,12 +456,6 @@
                         el("p", {class: "hdc-muted", text: "Atama: " + when(t.assigned_at) + " · Bağlantı açılışı: " + when(t.opened_at) +
                             " · Başlangıç: " + when(t.started_at) + " · Son etkinlik: " + when(t.last_activity_at) + " · Son geçerlilik: " + when(t.expires_at)}),
                         el("p", {class: "hdc-muted", text: t.notice}),
-                        t.ref ? el("p", {},
-                            el("a", {class: "hdc-btn", href: "/egitim-sonuc/" + encodeURIComponent(t.ref), target: "_blank",
-                                rel: "noopener"}, "Eğitim Sonuç Raporu"),
-                            el("span", {class: "hdc-muted", text: " " + (t.result ? (t.result.new ? "Yeni · " : "") +
-                                (t.result.status === "finalized" ? "Sonuçlandırıldı · " + t.result.report_no : "Yeniden açıldı")
-                                : "Aday henüz sonuçlandırmadı")})) : null,
                         index === d.trainings.length - 1 && link ? sendTrainingButton(link) : null);
                 });
             }
