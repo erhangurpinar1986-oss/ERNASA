@@ -38,6 +38,11 @@ def check_media_quota(db, incoming):
     c.execute("""SELECT COALESCE((SELECT SUM(byte_size) FROM ernasa_training_audio),0)
         + COALESCE((SELECT SUM(byte_size) FROM ernasa_training_video),0) AS used""")
     used = int(c.fetchone()["used"] or 0)
+    try:
+        import academy_v10
+        used += academy_v10.media_bytes_used(c)
+    except Exception:  # V10 tablosu henüz yoksa
+        pass
     if used + incoming > MEDIA_QUOTA_BYTES:
         raise HTTPException(507, "Eğitim kayıt depolama alanı dolu. Kaydın tarayıcında duruyor; lütfen "
                                  "İK yetkilisine bildir ve daha sonra tekrar gönder.")
@@ -152,6 +157,7 @@ def academy_page(token: str):
         if not ACADEMY_V9_HTML.exists():
             raise HTTPException(503, "ERNASA Akademi V9 henüz yayınlanmamış.")
         import academy_content_v9
+        import academy_v10
         # Kişiye özel sürüm: doğru cevaplar ve gerekçeler sayfadan çıkarılır, seçenek sırası karıştırılır;
         # fiyat/komisyon merkezi katalogdan gelir. Tarayıcı deposunda belirteç değil, türetilmiş kimlik kullanılır.
         html = academy_content_v9.render_page(ACADEMY_V9_HTML.read_text(encoding="utf-8"), token)
@@ -159,6 +165,7 @@ def academy_page(token: str):
             "name": recipient,
             "token": token,
             "storage_id": academy_content_v9.storage_id(token),
+            "v10": academy_v10.enabled(),
             "video_allowed": bool(assignments.get("video_allowed", False)),
             "module_ids": assignments["module_ids"],
         }, ensure_ascii=False).replace("<", "\\u003c").replace(">", "\\u003e").replace("&", "\\u0026")
@@ -187,6 +194,7 @@ def academy_page(token: str):
 })();
 </script>"""
         html = html.replace("</body>", activity_script + "</body>", 1)
+        html = academy_v10.inject(html)  # bayrak kapalıyken sayfa V9 ile aynıdır
         return HTMLResponse(content=html, headers=_headers())
     html = ACADEMY_HTML.read_text(encoding="utf-8")
     start_marker = "const ACADEMY_DATA="

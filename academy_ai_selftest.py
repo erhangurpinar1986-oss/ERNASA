@@ -23,7 +23,13 @@ SOURCES = {
 
 def _pdf_check():
     import academy_results as r
-    data = {
+    content, _ = r.build_pdf(pdf_data(), "https://ernasa.com")
+    return {"pdf_bytes": len(content), "pdf_ok": content.startswith(b"%PDF"),
+            "logo_embedded": b"/Subtype /Image" in content}
+
+
+def pdf_data():
+    return {
         "general": {"candidate": "Sentetik Çağrı Şükrü Öğüt", "program_title": "ERNASA Akademi V9 — öz-test",
                     "started_at": None, "ended_at": None, "active_seconds": 0, "assigned_lessons": 1,
                     "verified_lessons": 1, "progress_percent": 100, "questions_answered": 2, "questions_total": 2,
@@ -36,9 +42,6 @@ def _pdf_check():
         "lessons": [], "activities": [], "questions": [], "reviews": [], "ai": None,
         "notice": "Öz-test: sentetik veri.",
     }
-    content, _ = r.build_pdf(data, "https://ernasa.com")
-    return {"pdf_bytes": len(content), "pdf_ok": content.startswith(b"%PDF"),
-            "logo_embedded": b"/Subtype /Image" in content}
 
 
 def run(ai=None):
