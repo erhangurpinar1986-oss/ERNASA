@@ -14,7 +14,7 @@ import pytest
 
 import database
 from tests.test_ats_public_cv import intake  # noqa: F401
-from tests.test_hr_flow_decision_center import flow  # noqa: F401
+from tests.test_hr_flow_decision_center import SYNTHETIC_REPORT, flow  # noqa: F401
 
 playwright = pytest.importorskip("playwright.sync_api")
 SHOTS = Path(os.getenv("HDC_SCREENSHOT_DIR", "artifacts"))
@@ -253,5 +253,50 @@ def test_decision_center_responsive(browser_app, size):
         assert _no_horizontal_overflow(page)
         page.screenshot(path=str(SHOTS / f"hdc_09_{size}.png"), full_page=(size == "mobile"))
         assert not errors, errors
+        context.close()
+        browser.close()
+
+
+@pytest.mark.parametrize("intake", ["sqlite"], indirect=True)
+@pytest.mark.parametrize("size", ["desktop", "mobile"])
+def test_failed_report_shows_technical_state_and_regenerate_button(browser_app, size):
+    """02.12.2026 acil düzeltme: zaman aşımıyla üretilemeyen rapor aday başarısızlığı gibi görünmez; yönetici
+    'Raporu Yeniden Oluştur' ile kayıtlı cevaplardan raporu üretir (aday yeniden mülakata alınmaz)."""
+    import interview_assessments
+    flow, names, token = browser_app
+    app_id = names["Burak Örnek"]
+    with closing(database.get_connection()) as db:
+        cur = db.cursor()
+        link = cur.execute("SELECT token FROM interview_links WHERE application_id=?", (app_id,)).fetchone()[0]
+        cur.execute("DELETE FROM interview_reports WHERE token=?", (link,))  # yalnız sentetik test veritabanı
+        cur.execute("""UPDATE ik_interview_assessments SET status='failed',attempts=3,last_error='APITimeoutError'
+            WHERE token=?""", (link,))
+        db.commit()
+    with playwright.sync_playwright() as engine:
+        browser = engine.chromium.launch(headless=True, args=["--no-sandbox"])
+        context, page, errors = _open(browser, flow["client"], token, VIEWPORTS[size])
+        page.select_option('select[aria-label="Duruma göre filtrele"]', "report_pending")
+        _select(page, "Burak Örnek")
+        pending = page.locator(".hdc-report-pending").first
+        pending.wait_for()
+        text = pending.inner_text()
+        assert "teknik bir hata" in text and "adayın mülakat sonucu değildir" in text and "failed" not in text
+        button = pending.get_by_role("button", name="Raporu Yeniden Oluştur")
+        button.click()
+        page.wait_for_function("() => document.querySelector('.hdc-report-pending [aria-live]')?.textContent.includes('sıraya alındı')")
+        assert button.is_disabled()
+        with closing(database.get_connection()) as db:
+            row = db.cursor().execute("SELECT status,attempts FROM ik_interview_assessments WHERE token=?", (link,)).fetchone()
+        assert (row["status"], row["attempts"]) == ("queued", 0)
+        calls = []
+        while interview_assessments.process_one(lambda **kwargs: calls.append(1) or SYNTHETIC_REPORT):
+            pass
+        assert len(calls) == 1  # raporu olan diğer adaylar için AI çağrısı yapılmaz
+        context.close()
+        context, page, errors = _open(browser, flow["client"], token, VIEWPORTS[size])
+        _select(page, "Burak Örnek")
+        page.wait_for_selector(".hdc-report-block")
+        assert _no_horizontal_overflow(page) and errors == []
+        page.screenshot(path=str(SHOTS / f"hdc_rapor_yeniden_olustur_{size}.png"), full_page=True)
         context.close()
         browser.close()
