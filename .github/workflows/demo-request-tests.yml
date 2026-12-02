@@ -1,0 +1,38 @@
+name: ERNASA demo talep formu
+on:
+  pull_request:
+    paths:
+      - 'demo_requests.py'
+      - 'control/demo.py'
+      - 'control/app.py'
+      - 'control/sales_http.py'
+      - 'frontend/corporate/**'
+      - 'frontend/kvkk.html'
+      - 'backend/main.py'
+      - 'tests/test_demo_requests_*'
+      - '.github/workflows/demo-request-tests.yml'
+  workflow_dispatch:
+jobs:
+  demo:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+      - run: python -m pip install -r requirements.txt pytest
+      - run: python -m pytest tests/test_demo_requests_control.py tests/test_demo_requests_site.py tests/test_sales_hub.py tests/test_invite_email.py -q
+      - name: Ana sayfa bağlantıları ve demo düğmeleri
+        run: |
+          python - <<'PY'
+          import re, pathlib
+          html = pathlib.Path('frontend/corporate/index.html').read_text(encoding='utf-8')
+          assert html.count('href="/demo?kaynak=') >= 3, 'Demo Talep Et düğmeleri eksik'
+          for link in re.findall(r'href="(detay/[^"#]+)"', html):
+              assert pathlib.Path('frontend/corporate', link).is_file(), link
+          for page in ('demo.html', 'demo.js', 'demo.css'):
+              assert pathlib.Path('frontend/corporate', page).is_file(), page
+          demo = pathlib.Path('frontend/corporate/demo.html').read_text(encoding='utf-8')
+          assert '<script>' not in demo and 'onclick' not in demo, 'satır içi betik olmamalı'
+          print('bağlantılar tamam')
+          PY

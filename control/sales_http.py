@@ -13,7 +13,7 @@ from decimal import Decimal
 from urllib.parse import parse_qs, urlsplit
 
 from .billing_catalog import EDUCATION, HR_FLOW
-from . import sales
+from . import demo, sales
 
 LABELS = {
     'draft': 'Taslak', 'submitted': 'CONTROL değerlendirmesinde', 'revision': 'Revizyon istendi',
@@ -33,6 +33,7 @@ FOUNDER_TABS = (
     ('customers','Müşteriler'), ('opportunities','Satış fırsatları'),
     ('proposals','Teklif kararları'), ('tasks','Görevler'),
     ('finance','Tahsilat ve komisyon'), ('payments','Online ödemeler'), ('catalog','Ürünler ve fiyatlar'), ('audit','Denetim kayıtları'),
+    ('demos','Demo talepleri'),
 )
 
 
@@ -184,6 +185,8 @@ def commands(c, db, actor, data):
     if action in ('payment_request', 'link_company', 'verify_order', 'end_test', 'bank_settings', 'confirm_bank',
                   'send_payment_email'):
         return billing_command(c, db, actor, data, action)
+    if action in demo.SALES_ACTIONS:
+        return demo.command(db, actor, data)
     if action not in sales.COMMANDS:
         sales.fail('İşlem bulunamadı.', 404)
     return sales.COMMANDS[action](db, actor, data)
@@ -355,7 +358,7 @@ def render(c, h, title, content, identity=None, status=200, headers=(), tab='ove
             return h.page(title, content, info, status=status, path='/satis')
         links = (('overview','Ana sayfa'),('customers','Müşterilerim'),('opportunities','Fırsatlarım'),
                  ('proposals','Tekliflerim ve kararlar'),('tasks','Görevlerim'),('finance','Komisyonlarım'),('payments','Ödeme bağlantıları'),
-                 ('catalog','Ürünler ve fiyatlar'),('resources','Satış kaynakları'),('profile','Profil ve güvenlik'))
+                 ('catalog','Ürünler ve fiyatlar'),('resources','Satış kaynakları'),('demos','Demo talepleri'),('profile','Profil ve güvenlik'))
         menu = '<nav aria-label="Satış menüsü">'+''.join(
             f'<a href="/sales?tab={key}"'+(' aria-current="page"' if key==tab else '')+
             f'>{c.icon("/")}{label}</a>' for key,label in links)+'</nav>'
@@ -659,6 +662,8 @@ def content(c, db, identity, tab, ref=None):
         out += founder_tabs(c, tab)
     sections = (tab,)
     for section in sections:
+        if section == 'demos':
+            out += demo.sales_section(c, db, actor, f, inp, options)
         if section == 'overview':
             from . import commission_report as cr
             out += c.card('Satış akışı','<p>Müşterinizi kaydedin, fırsat açın ve teklif taslağını CONTROL değerlendirmesine gönderin. Resmi fiyat ve indirim yalnız CONTROL onayıyla oluşur.</p><p>Tahsilat doğrulaması ve hak ediş onayı ayrı adımlardır.</p>'
@@ -838,6 +843,7 @@ def handle(h, path, post):
     if path not in ('/satis', '/sales') and not path.startswith(('/sales/', '/satis/')):
         return False
     area = 'control' if path == '/satis' or path.startswith('/satis/') else 'sales'
+    demo.ensure_schema(h.server)
     identity = None
     api = path.startswith('/sales/api')
     try:
@@ -947,7 +953,7 @@ def handle(h, path, post):
             elif path in ('/sales','/satis'):
                 default_tab = 'accounts' if actor.founder else 'overview'
                 tab = query.get('tab',[default_tab])[0]
-                allowed_tabs = tuple(key for key,_ in FOUNDER_TABS) if actor.founder else ('overview','customers','opportunities','proposals','tasks','finance','payments','catalog','resources','profile')
+                allowed_tabs = tuple(key for key,_ in FOUNDER_TABS) if actor.founder else ('overview','customers','opportunities','proposals','tasks','finance','payments','catalog','resources','demos','profile')
                 if tab not in allowed_tabs:
                     sales.fail('Ekran bulunamadı.',404)
                 render(c,h,'Satış Yönetimi' if actor.founder else 'ERNASA Sales Hub',content(c,db,identity,tab,query.get('ref',[None])[0] if tab=='payments' else None),identity,tab=tab)

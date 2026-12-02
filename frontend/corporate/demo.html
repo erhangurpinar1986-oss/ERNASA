@@ -1,0 +1,53 @@
+<!DOCTYPE html>
+<html lang="tr"><head><meta charset="utf-8"/><meta content="width=device-width, initial-scale=1" name="viewport"/><meta content="#030b19" name="theme-color"/>
+<meta content="ERNASA ürünleri için uzaktan, ücretsiz ve yükümlülüksüz demo görüşmesi talep edin." name="description"/>
+<meta content="noindex" name="robots"/>
+<title>Demo Talep Et · ERNASA</title>
+<link href="/corporate/assets/brand-symbol.webp" rel="icon"/>
+<link href="/corporate/style.css" rel="stylesheet"/><link href="/corporate/demo.css" rel="stylesheet"/></head>
+<body class="demo-page">
+<a class="skip" href="#demo-form">Forma geç</a>
+<header class="site-header"><div class="container header-inner"><a aria-label="ERNASA ana sayfa" class="brand" href="/"><img alt="ERNASA simgesi" height="48" src="/corporate/assets/brand-symbol.webp" width="48"/><span class="brand-type"><strong>ERN<span>A</span>SA</strong><small>BUGÜNÜ GELİŞTİRİYORUZ · GELECEĞİ TASARLIYORUZ</small></span></a><a class="demo-back" href="/">← Ana sayfaya dön</a></div></header>
+<main class="demo-main" id="main"><div class="container demo-layout">
+<section class="demo-intro" aria-labelledby="demo-baslik">
+<span class="overline">ÜCRETSİZ · UZAKTAN · YÜKÜMLÜLÜKSÜZ</span>
+<h1 id="demo-baslik">Demo görüşmesi <em>talep edin.</em></h1>
+<p>Ürünlerimizi kendi işe alım ve eğitim süreçleriniz üzerinden birlikte inceleyelim. Görüşmeler çevrim içi yapılır ve yaklaşık 45 dakika sürer.</p>
+<ol class="demo-steps">
+<li><strong>Formu doldurun</strong><span>Size uygun gün ve saati seçin.</span></li>
+<li><strong>Teyit e-postası</strong><span>Talebiniz alındığında otomatik bilgilendirme gönderilir.</span></li>
+<li><strong>Uzaktan görüşme</strong><span>Ekibimiz zamanı teyit eder ve görüşme bağlantısını iletir.</span></li>
+</ol>
+<p class="demo-honesty">Demo görüşmesinde fiyat teklifi verilmez; resmi teklifler ayrıca ve yazılı olarak hazırlanır.</p>
+</section>
+<section class="demo-card" aria-label="Demo talep formu">
+<form id="demo-form" novalidate>
+<div class="demo-grid">
+<label>Firma adı<input autocomplete="organization" maxlength="160" name="firma" required/></label>
+<label>Yetkili adı soyadı<input autocomplete="name" maxlength="120" name="yetkili" required/></label>
+<label>Kurumsal e-posta<input autocomplete="email" inputmode="email" maxlength="160" name="eposta" placeholder="ad@firmaniz.com" required type="email"/></label>
+<label>Telefon<input autocomplete="tel" inputmode="tel" maxlength="30" name="telefon" placeholder="0 5XX XXX XX XX" required type="tel"/></label>
+</div>
+<label>İlgilendiğiniz ürün<select name="urun" required><option disabled selected value="">Ürünler yükleniyor…</option></select></label>
+<fieldset class="demo-when"><legend>Görüşme günü ve saati <small>(Türkiye saati)</small></legend>
+<div class="demo-grid"><label>Gün<select name="gun" required><option disabled selected value="">Uygun günler yükleniyor…</option></select></label>
+<label>Saat<select disabled name="saat" required><option disabled selected value="">Önce gün seçin</option></select></label></div>
+</fieldset>
+<label>Notunuz <small>(isteğe bağlı)</small><textarea maxlength="600" name="not" placeholder="Ekip büyüklüğü, öncelikli ihtiyaçlarınız…" rows="3"></textarea></label>
+<label aria-hidden="true" class="demo-hp">Web siteniz<input autocomplete="off" name="web_sitesi" tabindex="-1"/></label>
+<label class="demo-check"><input name="kvkk" required type="checkbox" value="1"/><span><a href="/kvkk" rel="noopener" target="_blank">KVKK Aydınlatma Metni</a>’ni okudum; verilerimin yalnız bu demo talebinin yanıtlanması amacıyla işlenmesini kabul ediyorum.</span></label>
+<label class="demo-check"><input name="iletisim_izni" type="checkbox" value="1"/><span>ERNASA’nın ürün duyurularını e-posta ile almak istiyorum. <small>(İsteğe bağlı; dilediğiniz zaman geri alabilirsiniz.)</small></span></label>
+<div id="demo-turnstile"></div>
+<button class="button primary demo-submit" type="submit">Demo talebini gönder <span aria-hidden="true">↗</span></button>
+<p aria-live="polite" class="demo-status" id="demo-status" role="status"></p>
+</form>
+<div class="demo-done" hidden id="demo-done" tabindex="-1">
+<span class="contact-dot"></span><h2>Talebiniz alındı.</h2>
+<p id="demo-done-text"></p>
+<a class="button secondary" href="/">Ana sayfaya dön</a>
+</div>
+</section>
+</div></main>
+<footer class="footer"><div class="container footer-layout"><small>© 2026 ERNASA</small><nav aria-label="Alt menü"><a href="/kvkk">KVKK</a><a href="/gizlilik">Gizlilik</a><a href="mailto:iletisim@ernasa.com">iletisim@ernasa.com</a></nav></div></footer>
+<script defer src="/corporate/demo.js"></script>
+</body></html>
