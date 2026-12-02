@@ -57,7 +57,9 @@ notices.EVENTS.setdefault("interview_reminder", (
 notices.EVENTS.setdefault("appointment_rescheduled", (
     "Mülakat randevunuz güncellendi", "Randevunuz yeni seçtiğiniz saate taşındı. Önceki erişim penceresi geçersizdir."))
 notices.EVENTS.setdefault("appointment_cancelled", (
-    "Mülakat randevunuz iptal edildi", "Randevunuz iptal edildi. Bağlantınız geçerli olduğu sürece yeni bir saat seçebilirsiniz."))
+    "Mülakat randevunuz iptal edildi", "Randevunuz iptal edildi ve önceki mülakat bağlantınız geçersiz kılındı. "
+    "Uygunluk bağlantınız geçerli olduğu sürece yeni bir saat seçebilirsiniz; yeni saat seçerseniz size yeni "
+    "mülakat bağlantısı gönderilir. Adaylık sürecinden tamamen çekilmek isterseniz başvuru takip sayfanızı kullanın."))
 
 DDL = ats_schema.FLOW_AUTOMATION_DDL
 REVIEW_LABELS = {
@@ -401,7 +403,7 @@ def _cancel_schedule(cursor, company_id, schedule_id):
         WHERE company_id=? AND id=? AND status='planned'""", (company_id, schedule_id))
 
 
-def change(token, slug, local_start=None, *, cancel=False):
+def change(token, slug, local_start=None, *, cancel=False, reason=None):
     """Aday randevusunu değiştirir veya iptal eder (mülakat başlamadıysa)."""
     import hr_flow_booking
     view = booking_view(token, slug)
@@ -433,6 +435,10 @@ def change(token, slug, local_start=None, *, cancel=False):
                 WHERE company_id=? AND application_id=?""", (stamp(), tenant, app_id))
             cursor.execute("""UPDATE flow_candidate_appointment SET confirmed_at=NULL,confirmed_on=NULL,
                 updated_at=? WHERE company_id=? AND application_id=?""", (stamp(), tenant, app_id))
+            # İptal edilen randevunun mülakat bağlantısı geçersiz kılınır, süreç geçmişine yazılır ve
+            # yetkili İK'ya panel içi + e-posta bildirimi kuyruğa alınır (önceden İK'ya hiçbir iz düşmüyordu).
+            import hr_flow_cancellations
+            hr_flow_cancellations.record_cancellation(cursor, tenant, app_id, old, source="candidate", reason=reason)
             stage_notice(cursor, tenant, app_id, "appointment_cancelled", (old or "none") + ":" + stamp())
             return {"status": "cancelled"}
         require_offered(cursor, tenant, app_id, local_start)
@@ -710,6 +716,11 @@ async def worker(stop):
             if loop.time() - last_sweep > 60:
                 last_sweep = loop.time()
                 await asyncio.to_thread(sweep)
+                import hr_flow_cancellations
+                try:  # İK iptal/çekilme bildirim e-postaları (aday e-postalarından bağımsız)
+                    await asyncio.to_thread(hr_flow_cancellations.process_emails)
+                except Exception as error:
+                    LOG.warning("FLOW HR notification worker unavailable (%s)", type(error).__name__)
             if await asyncio.to_thread(process_notice):
                 continue
         except Exception as error:
@@ -726,6 +737,8 @@ CANDIDATE_LABELS = {
     "availability_pending": "Mülakat daveti hazırlanıyor", "availability_failed": "Mülakat daveti hazırlanıyor",
     "availability_sent": "Mülakat saati seçmeniz bekleniyor",
     "appointment_selected": "Mülakat randevunuz kaydedildi", "invited": "Mülakat bağlantınız gönderildi",
+    "appointment_cancelled": "Mülakat randevunuzu iptal ettiniz; yeni saat seçebilirsiniz",
+    "withdrawn": "Adaylık sürecinden çekildiniz", "interview_missed": "Mülakat erişim süresi doldu",
     "interview_opened": "Mülakat bağlantınız açıldı", "interview_started": "Mülakatınız devam ediyor",
     "report_pending": "Mülakatınız tamamlandı, değerlendirme hazırlanıyor",
     "awaiting_hr": "Başvurunuz İK değerlendirmesinde", "second_interview": "İkinci görüşme aşaması",

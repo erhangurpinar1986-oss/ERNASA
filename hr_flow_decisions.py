@@ -65,6 +65,9 @@ STATE_LABELS = {
     "permission_declined": "Mülakat izni verilmedi",
     "availability_pending": "Uygunluk e-postası hazırlanıyor",
     "availability_failed": "Uygunluk e-postası gönderilemedi",
+    "appointment_cancelled": "Aday randevuyu iptal etti",
+    "interview_missed": "Mülakata katılmadı (8 saatlik süre doldu)",
+    "withdrawn": "Aday adaylıktan çekildi",
     "availability_sent": "Adaydan saat seçmesi bekleniyor",
     "appointment_selected": "Aday görüşme saatini seçti",
     "interview_invited": "Mülakat bağlantısı oluşturuldu",
@@ -263,10 +266,17 @@ def _latest_decisions(cursor, tenant, app_ids):
     return latest
 
 
+def _window_over(interview):
+    try:
+        return datetime.fromisoformat(interview["expires_at"]) <= datetime.now(timezone.utc)
+    except (TypeError, ValueError, KeyError):
+        return False
+
+
 def derive_state(app, screening, permission, booking, appointment, outbox, interview, events, decision):
     """Durumu yalnızca var olan kayıtlardan türetir."""
     if app["closure"]:
-        return "rejected" if app["closure"] == "negative" else "closed"
+        return {"negative": "rejected", "withdrawn": "withdrawn"}.get(app["closure"], "closed")
     if app["stage"] == "hired":
         return "hired"
     if app["stage"] == "offer":
@@ -281,12 +291,20 @@ def derive_state(app, screening, permission, booking, appointment, outbox, inter
         return "awaiting_hr"
     if interview_done:
         return "report_pending"
+    cancelled = bool(interview and interview["status"] in ("cancelled", "superseded"))
+    if cancelled:
+        interview = None  # iptal edilen/değiştirilen bağlantı geçerli bir davet değildir
     if interview:
         if interview["status"] == "started":
             return "interview_in_progress"
-        if interview["status"] == "opened":
+        if interview["status"] == "opened" and not _window_over(interview):
             return "interview_opened"
+        # "Katılmadı" yalnızca 8 saatlik erişim süresi gerçekten dolduktan sonra gösterilir.
+        if interview["status"] == "expired" or _window_over(interview):
+            return "interview_missed"
         return "interview_invited"
+    if cancelled and booking and booking.get("status") == "waiting":
+        return "appointment_cancelled"
     if appointment and appointment.get("confirmed_by") == "candidate" and appointment.get("confirmed_on"):
         return "appointment_selected"
     if booking and booking.get("status") in ("waiting", "booked", "dispatching"):
@@ -607,6 +625,11 @@ def detail(actor, app_id):
         requests = [dict(r) for r in cursor.fetchall()]
         import ats_candidate_contact  # döngüsel içe aktarmayı önlemek için yerel
         contact_history = ats_candidate_contact.history(cursor, tenant, app["candidate_id"])
+        import hr_flow_cancellations
+        cancellations, withdrawal = hr_flow_cancellations.history(cursor, tenant, app_id)
+        cursor.execute("""SELECT id,kind,title,body,created_at,read_at,email_status FROM flow_hr_notifications
+            WHERE company_id=? AND application_id=? ORDER BY created_at DESC""", (tenant, app_id))
+        hr_notifications = [dict(r) for r in cursor.fetchall()]
         import flow_delivery_log
         delivery_errors = flow_delivery_log.for_application(cursor, tenant, app_id)
     delivery = _delivery_view(app, booking, availability, delivery_errors)
@@ -660,6 +683,8 @@ def detail(actor, app_id):
         "can_edit_contact": actor.role in MANAGERS,
         "invitation_resend": resend_kind,
         "contact_history": contact_history,
+        "cancellations": cancellations, "withdrawal": withdrawal, "hr_notifications": hr_notifications,
+        "can_withdraw": actor.role in MANAGERS and not app["closure"],
         "delivery": delivery,
         "decision_help": None if can_decide else (
             "Karar yalnızca firma yöneticisi tarafından verilir." if actor.role not in MANAGERS else

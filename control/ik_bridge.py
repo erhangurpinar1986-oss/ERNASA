@@ -155,7 +155,7 @@ def respond(db, data, verify):
             from .interview_templates import resolve
             return resolve(db,portal['id'],data.get('position_id',''))
         return {}
-    if operation not in ('login', 'session', 'usage', 'assignees', 'history'):
+    if operation not in ('login', 'session', 'usage', 'assignees', 'history', 'hr_recipients'):
         return {}
     key = 'email' if operation == 'login' else 'id'
     user = portal_user(db, portal, key, data.get(key, ''))
@@ -163,10 +163,16 @@ def respond(db, data, verify):
         return {}
     if not user:
         return {}
-    if operation in ('usage', 'assignees', 'history'):
+    if operation in ('usage', 'assignees', 'history', 'hr_recipients'):
         if user['role'] not in ('supervisor','hr_manager') or not hmac.compare_digest(
                 identity_version(portal,user), data.get('version','')):
             return {}
+        if operation == 'hr_recipients':
+            # İK bildirim e-postaları: yalnızca aynı firmanın aktif İK yöneticileri ve yetkilileri.
+            return {'users':[{'email':row['email']} for row in db.execute("""SELECT DISTINCT u.email
+                FROM users u JOIN ik_user_roles r ON r.user_id=u.id WHERE u.company_id=? AND u.active=1
+                AND r.role IN ('hr_manager','supervisor') AND u.email IS NOT NULL AND u.email<>''""",
+                (portal['id'],))]}
         if operation == 'assignees':
             roles = "'hr_staff'" if data.get('scope') != 'reviewers' else "'hr_staff','hr_manager','supervisor'"
             return {'users':[dict(row) for row in db.execute(f"""SELECT u.id,u.name

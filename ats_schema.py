@@ -237,7 +237,34 @@ CANDIDATE_CONTACT_DDL = (
     """CREATE INDEX IF NOT EXISTS flow_delivery_errors_application
         ON flow_delivery_errors(company_id, application_id, created_at)""",
 )
-DDL = DDL + FLOW_AUTOMATION_DDL + FLOW_RELIABILITY_DDL + CANDIDATE_CONTACT_DDL
+# Randevu iptali, adaylıktan çekilme ve İK bildirimleri (yalnız ekleme).
+CANCEL_WITHDRAW_DDL = (
+    """CREATE TABLE IF NOT EXISTS flow_appointment_cancellations (
+        id TEXT PRIMARY KEY, company_id BIGINT NOT NULL, application_id TEXT NOT NULL, schedule_id TEXT,
+        starts_at TEXT, cancelled_at TEXT NOT NULL, reason TEXT,
+        source TEXT NOT NULL CHECK(source IN ('candidate','hr','withdrawal','backfill')),
+        invalidated_links INTEGER NOT NULL DEFAULT 0, created_at TEXT NOT NULL,
+        UNIQUE(company_id, application_id, schedule_id))""",
+    """CREATE INDEX IF NOT EXISTS flow_appointment_cancellations_app
+        ON flow_appointment_cancellations(company_id, application_id, cancelled_at)""",
+    """CREATE TABLE IF NOT EXISTS flow_candidate_withdrawals (
+        id TEXT PRIMARY KEY, company_id BIGINT NOT NULL, application_id TEXT NOT NULL,
+        source TEXT NOT NULL CHECK(source IN ('candidate','hr')), reason TEXT, reported_at TEXT NOT NULL,
+        recorded_by BIGINT, created_at TEXT NOT NULL, UNIQUE(company_id, application_id))""",
+    """CREATE TABLE IF NOT EXISTS flow_hr_notifications (
+        id TEXT PRIMARY KEY, company_id BIGINT NOT NULL, application_id TEXT NOT NULL,
+        kind TEXT NOT NULL CHECK(kind IN ('appointment_cancelled','candidate_withdrawn')), ref TEXT NOT NULL,
+        title TEXT NOT NULL, body TEXT NOT NULL, created_at TEXT NOT NULL, read_at TEXT, read_by BIGINT,
+        email_status TEXT NOT NULL CHECK(email_status IN ('pending','sending','sent','failed','not_required')),
+        email_attempts INTEGER NOT NULL DEFAULT 0, email_next_at TEXT, email_error TEXT,
+        slug TEXT, origin TEXT, manager_id BIGINT, access_version TEXT,
+        UNIQUE(company_id, kind, ref))""",
+    """CREATE INDEX IF NOT EXISTS flow_hr_notifications_company
+        ON flow_hr_notifications(company_id, read_at, created_at)""",
+    """CREATE INDEX IF NOT EXISTS flow_hr_notifications_email
+        ON flow_hr_notifications(email_status, email_next_at)""",
+)
+DDL = DDL + FLOW_AUTOMATION_DDL + FLOW_RELIABILITY_DDL + CANDIDATE_CONTACT_DDL + CANCEL_WITHDRAW_DDL
 
 
 def initialize(cursor):
