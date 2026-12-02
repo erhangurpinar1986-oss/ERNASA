@@ -61,7 +61,7 @@ def test_migration_005_and_paid_order_activation_on_postgres(monkeypatch):
         assert tuple(db.execute("SELECT package, starts, ends, status FROM subscriptions WHERE company_id=?",
                                 (company_id,)).fetchone()) == ("HR FLOW Business", "2027-01-01", "2027-01-31", "Aktif")
         assert tuple(db.execute("SELECT operation_quota, user_quota FROM service_terms WHERE company_id=?",
-                                (company_id,)).fetchone()) == (1000, 5)
+                                (company_id,)).fetchone()) == (250, 5)
         db.execute("SAVEPOINT mutation_attempt")
         with pytest.raises(psycopg2.errors.RaiseException):
             db.execute("UPDATE billing_periods SET capacity=1 WHERE id=?", (period["id"],))
