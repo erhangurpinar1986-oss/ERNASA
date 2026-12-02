@@ -108,3 +108,13 @@ def test_http_spam_protections(monkeypatch, env):
     assert http.post('/api/demo/talep', json=body(old_token(), firma=['x'])).status_code == 400
     assert http.post('/api/demo/talep', json=body(old_token(), not_='x' * 5000)).status_code == 413
     assert not any(op == 'demo_create' for op, _ in calls)
+
+
+def test_boru_endpoint_disabled_without_key_and_requires_bearer(monkeypatch, env):
+    http, calls = client(monkeypatch, env)
+    assert http.get('/api/demo/boru').status_code == 404
+    monkeypatch.setenv('ERNASA_DEMO_BORU_KEY', 'b' * 40)
+    assert http.get('/api/demo/boru').status_code == 401
+    assert http.get('/api/demo/boru', headers={'Authorization': 'Bearer ' + 'x' * 40}).status_code == 401
+    ok = http.get('/api/demo/boru', headers={'Authorization': 'Bearer ' + 'b' * 40})
+    assert ok.status_code == 200 and calls[-1][0] == 'demo_boru_list'

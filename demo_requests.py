@@ -208,3 +208,15 @@ async def demo_request(request: Request):
     return {'ok': True, 'ref': record['ref'], 'zaman': record['slot_label'],
             'eposta_gonderildi': mail['musteri'] == 'gönderildi',
             'mesaj': 'Demo talebiniz alındı. Onay ve görüşme bağlantısı e-posta adresinize iletilecek.'}
+
+
+@router.get('/api/demo/boru')
+def demo_boru(request: Request):
+    """BÖRÜ'nün salt okunur demo talebi özeti. ERNASA_DEMO_BORU_KEY tanımlı değilse kapalıdır (404)."""
+    key = os.getenv('ERNASA_DEMO_BORU_KEY', '')
+    if len(key) < 32:
+        raise HTTPException(404, 'Bulunamadı.')
+    given = request.headers.get('authorization', '')
+    if not hmac.compare_digest(given.encode(), f'Bearer {key}'.encode()):
+        raise HTTPException(401, 'Yetkisiz.')
+    return JSONResponse(control_call('demo_boru_list'), headers={'Cache-Control': 'no-store'})

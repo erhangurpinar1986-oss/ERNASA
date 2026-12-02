@@ -18,7 +18,7 @@ from urllib.parse import quote, urlsplit
 from . import sales
 from .ik_bridge import ISTANBUL
 
-OPERATIONS = ('demo_slots', 'demo_create')
+OPERATIONS = ('demo_slots', 'demo_create', 'demo_boru_list')
 SALES_ACTIONS = ('demo_assign', 'demo_status', 'demo_anonymize')
 
 # Yalnız gerçekten sunulan / CONTROL ürün kataloğunda bulunan ürünler. Fiyat bilgisi içermez.
@@ -192,6 +192,16 @@ def phone_number(value):
     return '+90' + digits
 
 
+LEGAL_SUFFIX = re.compile(r'\b(a\.?\s?ş|ltd|şti|limited|şirketi|anonim|ticaret|sanayi|san|tic|ve|holding|inc|llc|gmbh)\b\.?', re.I)
+
+
+def company_key(name):
+    """Firma adını karşılaştırma için sadeleştirir: 'Örnek Lojistik A.Ş.' ile 'ÖRNEK LOJİSTİK' aynı kabul edilir."""
+    value = name.replace('İ', 'i').replace('I', 'ı').lower()
+    value = LEGAL_SUFFIX.sub(' ', value)
+    return re.sub(r'[^0-9a-zçğıöşü]+', '', value)
+
+
 def event(db, request_id, actor, name, detail=''):
     db.execute('INSERT INTO demo_events VALUES(?,?,?,?,?,?)',
                (sales.uid(), request_id, actor, name, detail[:300], sales.stamp()))
@@ -226,6 +236,15 @@ def create(db, data, now=None):
     marks = ','.join('?' * len(ACTIVE))
     if db.execute(f'SELECT 1 FROM demo_requests WHERE email=? AND status IN ({marks})', (email, *ACTIVE)).fetchone():
         fail('Bu e-posta adresiyle bekleyen bir demo talebiniz bulunuyor. Ekibimiz sizinle iletişime geçecek.', 409)
+    if db.execute(f'SELECT 1 FROM demo_requests WHERE phone=? AND status IN ({marks})', (phone, *ACTIVE)).fetchone():
+        fail('Bu telefon numarasıyla bekleyen bir demo talebi bulunuyor. Ekibimiz sizinle iletişime geçecek.', 409)
+    key = company_key(company)
+    rows = db.execute(f'SELECT company FROM demo_requests WHERE product=? AND status IN ({marks})', (product, *ACTIVE)).fetchall()
+    if any(company_key(r[0]) == key for r in rows):
+        fail('Firmanız adına bu ürün için bekleyen bir demo talebi bulunuyor. Ekibimiz sizinle iletişime geçecek.', 409)
+    domain = email.split('@', 1)[1]
+    if db.execute(f"SELECT 1 FROM demo_requests WHERE product=? AND email LIKE ? AND status IN ({marks})", (product, '%@' + domain, *ACTIVE)).fetchone():
+        fail('Firmanızın e-posta alan adından bu ürün için bekleyen bir demo talebi bulunuyor. Ekibimiz sizinle iletişime geçecek.', 409)
     if slot in booked(db):
         fail('Seçtiğiniz saat az önce doldu. Lütfen başka bir saat seçin.', 409)
     target, ref = sales.uid(), 'DT-' + ''.join(secrets.choice('ABCDEFGHJKLMNPQRSTUVWXYZ23456789') for _ in range(6))
@@ -246,7 +265,19 @@ def respond(db, data):
         return {'slots': slots(db), 'urunler': PRODUCTS, 'kvkk_surum': KVKK_VERSION}
     if operation == 'demo_create':
         return create(db, data)
+    if operation == 'demo_boru_list':
+        return {'talepler': boru_list(db)}
     fail('İşlem bulunamadı.', 404)
+
+
+def boru_list(db, now=None):
+    """BÖRÜ için salt okunur özet: kişi adı, e-posta, telefon ve not İÇERMEZ."""
+    since = ((now or now_utc()) - timedelta(days=60)).isoformat()
+    rows = db.execute('SELECT ref,created,company,product,slot,status,owner_id,meeting_url FROM demo_requests '
+                      'WHERE anonymized=0 AND (created>=? OR status IN (?,?,?)) ORDER BY slot', (since, *ACTIVE)).fetchall()
+    return [{'ref': r['ref'], 'firma': r['company'], 'urun': PRODUCTS.get(r['product'], r['product']), 'zaman': r['slot'],
+             'zaman_metin': slot_label(r['slot']), 'durum': r['status'], 'durum_metin': STATUS[r['status']], 'olusturma': r['created'][:16],
+             'sorumlu_atandi': bool(r['owner_id']), 'baglanti_hazir': bool(r['meeting_url'])} for r in rows]
 
 
 def meeting_link(value):

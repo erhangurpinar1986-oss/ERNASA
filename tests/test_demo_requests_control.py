@@ -72,9 +72,9 @@ def test_create_stores_consent_hash_and_frees_slot_only_when_closed(store):
     assert row['ip_hash'] == IP and row['status'] == 'yeni' and row['marketing_consent'] == 0
     assert first_slot() not in {s['tarih'] + 'T' + t for s in demo.slots(store, NOW) for t in s['saatler']}
     with pytest.raises(sales.Invalid, match='doldu'):
-        create(store, eposta='baska@sentetik-iki.com', ip_hash=hashlib.sha256(b'other').hexdigest())
+        create(store, eposta='baska@sentetik-iki.com', firma='İkinci Firma', telefon='0533 000 00 00', ip_hash=hashlib.sha256(b'other').hexdigest())
     run(store, F, action='demo_status', id=row['id'], status='iptal', meeting_url='', note='')
-    create(store, eposta='baska@sentetik-iki.com', ip_hash=hashlib.sha256(b'other').hexdigest())
+    create(store, eposta='baska@sentetik-iki.com', firma='İkinci Firma', telefon='0533 000 00 00', ip_hash=hashlib.sha256(b'other').hexdigest())
 
 
 def test_validation_rejects_bad_input(store):
@@ -97,13 +97,13 @@ def test_validation_rejects_bad_input(store):
 
 def test_rate_limit_and_duplicate_email(store):
     slots = list(demo.candidate_slots(NOW))
-    create(store, slot=slots[0], eposta='a@firma-bir.com')
+    create(store, slot=slots[0], eposta='a@firma-bir.com', firma='Firma Bir', telefon='0532 100 00 01')
     with pytest.raises(sales.Invalid, match='bekleyen'):
-        create(store, slot=slots[1], eposta='a@firma-bir.com')
-    create(store, slot=slots[2], eposta='b@firma-bir.com')
-    create(store, slot=slots[3], eposta='c@firma-bir.com')
+        create(store, slot=slots[1], eposta='a@firma-bir.com', firma='Firma Bir', telefon='0532 100 00 01')
+    create(store, slot=slots[2], eposta='b@firma-iki.com', firma='Firma İki', telefon='0532 100 00 02')
+    create(store, slot=slots[3], eposta='c@firma-uc.com', firma='Firma Üç', telefon='0532 100 00 03')
     with pytest.raises(sales.Invalid, match='çok sayıda') as error:
-        create(store, slot=slots[4], eposta='d@firma-bir.com')
+        create(store, slot=slots[4], eposta='d@firma-dort.com', firma='Firma Dört', telefon='0532 100 00 04')
     assert error.value.status == 429
 
 
@@ -172,3 +172,30 @@ def test_ensure_schema_is_idempotent(tmp_path):
     demo.ensure_schema(server)
     with closing(app.connect(path)) as db:
         assert db.execute("SELECT count(*) FROM sqlite_master WHERE name='demo_requests'").fetchone()[0] == 1
+
+
+def test_duplicates_blocked_by_phone_company_and_domain(store):
+    slots = list(demo.candidate_slots(NOW))
+    ips = [hashlib.sha256(f'ip-{i}'.encode()).hexdigest() for i in range(6)]
+    create(store, slot=slots[0], eposta='a@ornek-lojistik.com', firma='Örnek Lojistik A.Ş.', telefon='0532 111 11 11', ip_hash=ips[0])
+    with pytest.raises(sales.Invalid, match='telefon'):
+        create(store, slot=slots[1], eposta='b@baska-firma.com', firma='Başka', telefon='+90 532 111 11 11', ip_hash=ips[1])
+    with pytest.raises(sales.Invalid, match='Firmanız adına'):
+        create(store, slot=slots[2], eposta='c@baska-firma.com', firma='ÖRNEK LOJİSTİK Ltd. Şti.', telefon='0532 222 22 22', ip_hash=ips[2])
+    with pytest.raises(sales.Invalid, match='alan adından'):
+        create(store, slot=slots[3], eposta='d@ornek-lojistik.com', firma='Örnek Grup', telefon='0532 333 33 33', ip_hash=ips[3])
+    # Aynı firma farklı ürün için talep edebilir; aynı saat ikinci kez verilemez
+    create(store, slot=slots[4], eposta='e@ornek-lojistik.com', firma='Örnek Lojistik', telefon='0532 444 44 44', urun='education', ip_hash=ips[4])
+    with pytest.raises(sales.Invalid, match='doldu'):
+        create(store, slot=slots[4], eposta='f@tamamen-farkli.com', firma='Farklı', telefon='0532 555 55 55', ip_hash=ips[5])
+    assert store.execute('SELECT count(*) FROM demo_requests').fetchone()[0] == 2
+    assert demo.company_key('Örnek Lojistik A.Ş.') == demo.company_key('ÖRNEK LOJİSTİK Ltd. Şti.')
+
+
+def test_boru_list_has_no_personal_contact_data(store):
+    create(store, eposta='kisi@ozel-firma.com', firma='Özel Firma', telefon='0532 999 99 99', **{'not': 'gizli not'})
+    rows = demo.respond(store, {'operation': 'demo_boru_list'})['talepler']
+    assert len(rows) == 1 and rows[0]['firma'] == 'Özel Firma' and rows[0]['durum'] == 'yeni'
+    text = json.dumps(rows, ensure_ascii=False)
+    for secret in ('kisi@ozel-firma.com', '905329999999', 'Deneme Yetkili', 'gizli not', IP):
+        assert secret not in text
