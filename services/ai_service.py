@@ -148,7 +148,8 @@ Bu örnekleri aynen tekrarlamak zorunda değilsin. Aynı sadelikte ve doğallık
     with ai_slot():
         response = client.responses.create(
             model="gpt-5",
-            input=prompt
+            input=prompt,
+            store=False,  # aday verisi sağlayıcıda saklanmasın (KVKK veri minimizasyonu; PR #85)
         )
 
     question = response.output_text.strip()
@@ -248,7 +249,8 @@ KURALLAR:
         response = client.with_options(timeout=int(os.getenv("ERNASA_INTERVIEW_REPORT_TIMEOUT", "240")),
                                        max_retries=0).responses.create(
             model=os.getenv("ERNASA_INTERVIEW_REPORT_MODEL", "gpt-5"),
-            input=prompt
+            input=prompt,
+            store=False,  # aday verisi sağlayıcıda saklanmasın (KVKK veri minimizasyonu; PR #85)
         )
 
     return hr_flow_report.normalize(response.output_text.strip())
@@ -263,7 +265,7 @@ def evaluate_training(prompt: str) -> str:
     """ERNASA Akademi eğitim performansı değerlendirmesi (JSON metni döndürür; doğrulama çağıran tarafta)."""
     with ai_slot():
         response = client.with_options(timeout=120, max_retries=0).responses.create(
-            model=os.getenv("ERNASA_TRAINING_EVAL_MODEL", "gpt-5"), input=prompt)
+            model=os.getenv("ERNASA_TRAINING_EVAL_MODEL", "gpt-5"), input=prompt, store=False)
     return response.output_text.strip()
 
 
@@ -290,7 +292,7 @@ def v10_dialog(prompt: str) -> str:
             if model.startswith("gpt-5"):
                 options["reasoning"] = {"effort": os.getenv("ERNASA_V10_REASONING", "minimal")}
             try:
-                response = client.with_options(timeout=60, max_retries=0).responses.create(**options)
+                response = client.with_options(timeout=60, max_retries=0).responses.create(store=False, **options)
             except Exception as exc:  # emekliye ayrılmış / erişilemeyen model → bir kez yedek model
                 status = getattr(exc, "status_code", None)
                 if model != fallback and (status in (400, 403, 404) or "model" in str(exc).lower()):

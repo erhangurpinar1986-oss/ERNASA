@@ -50,8 +50,9 @@ def test_ai_prompt_requires_four_separate_sections_and_normalizes(monkeypatch):
     captured = {}
 
     class Responses:
-        def create(self, model, input):
+        def create(self, model, input, store=None):
             captured["prompt"] = input
+            captured["store"] = store
             # AI "Zayıf Yönler" başlığını unutursa: başlık açık "bulgu yok" notuyla eklenir, uydurulmaz
             return SimpleNamespace(output_text=FOUR_SECTION_REPORT.replace(
                 FOUR_SECTION_REPORT[FOUR_SECTION_REPORT.index("ZAYIF YÖNLER:"):FOUR_SECTION_REPORT.index("GELİŞTİRİLMESİ")], ""))
