@@ -32,8 +32,12 @@ FOUNDER_TABS = (
     ('accounts','Temsilciler'), ('claims','Sahiplik incelemeleri'),
     ('customers','Müşteriler'), ('opportunities','Satış fırsatları'),
     ('proposals','Teklif kararları'), ('tasks','Görevler'),
-    ('finance','Tahsilat ve komisyon'), ('bonus','Başarı primi'), ('payments','Online ödemeler'), ('catalog','Ürünler ve fiyatlar'), ('audit','Denetim kayıtları'),
+    ('bonus','Başarı primi'),
+    ('finance','Tahsilat ve komisyon'), ('payments','Online ödemeler'), ('catalog','Ürünler ve fiyatlar'), ('audit','Denetim kayıtları'),
 )
+
+# Sales Hub screens added after the base tab list (kept separate so other features can extend the list independently).
+REP_EXTRA_TABS = ('bonus',)
 
 
 def record_code(c, value, kind):
@@ -181,14 +185,14 @@ def commands(c, db, actor, data):
         db.execute('DELETE FROM sales_sessions WHERE account_id=?', (actor.id,))
         sales.audit(db, actor, 'password_changed', actor.id)
         return {'detail': 'Parola değişti. Yeniden giriş yapın.'}
-    if action in ('payment_request', 'link_company', 'verify_order', 'end_test', 'bank_settings', 'confirm_bank',
-                  'send_payment_email'):
-        return billing_command(c, db, actor, data, action)
     if action.startswith('bonus_'):
         from . import success_bonus
         if action not in success_bonus.COMMANDS:
             sales.fail('İşlem bulunamadı.', 404)
         return success_bonus.COMMANDS[action](db, actor, data)
+    if action in ('payment_request', 'link_company', 'verify_order', 'end_test', 'bank_settings', 'confirm_bank',
+                  'send_payment_email'):
+        return billing_command(c, db, actor, data, action)
     if action not in sales.COMMANDS:
         sales.fail('İşlem bulunamadı.', 404)
     return sales.COMMANDS[action](db, actor, data)
@@ -358,8 +362,8 @@ def render(c, h, title, content, identity=None, status=200, headers=(), tab='ove
             if not getattr(h.server,'experience_summary',None):
                 info['routes']=info['routes']-{'/aday-deneyimi'}
             return h.page(title, content, info, status=status, path='/satis')
-        links = (('overview','Ana sayfa'),('customers','Müşterilerim'),('opportunities','Fırsatlarım'),
-                 ('proposals','Tekliflerim ve kararlar'),('tasks','Görevlerim'),('finance','Komisyonlarım'),('bonus','Başarı primim'),('payments','Ödeme bağlantıları'),
+        links = (('overview','Ana sayfa'),('bonus','Başarı primim'),('customers','Müşterilerim'),('opportunities','Fırsatlarım'),
+                 ('proposals','Tekliflerim ve kararlar'),('tasks','Görevlerim'),('finance','Komisyonlarım'),('payments','Ödeme bağlantıları'),
                  ('catalog','Ürünler ve fiyatlar'),('resources','Satış kaynakları'),('profile','Profil ve güvenlik'))
         menu = '<nav aria-label="Satış menüsü">'+''.join(
             f'<a href="/sales?tab={key}"'+(' aria-current="page"' if key==tab else '')+
@@ -817,14 +821,14 @@ def content(c, db, identity, tab, ref=None):
         out += founder_tabs(c, tab)
     sections = (tab,)
     for section in sections:
-        if section == 'overview' and not actor.founder:
-            out += bonus_progress_card(c, db, actor)
-        if section == 'bonus':
-            out += bonus_section(c, db, actor, f, inp, ref)
         if section == 'overview':
             from . import commission_report as cr
             out += c.card('Satış akışı','<p>Müşterinizi kaydedin, fırsat açın ve teklif taslağını CONTROL değerlendirmesine gönderin. Resmi fiyat ve indirim yalnız CONTROL onayıyla oluşur.</p><p>Tahsilat doğrulaması ve hak ediş onayı ayrı adımlardır.</p>'
                           f'<p>{c.e(cr.POLICY_SHORT)}</p>')
+        if section == 'overview' and not actor.founder:
+            out += bonus_progress_card(c, db, actor)
+        if section == 'bonus':
+            out += bonus_section(c, db, actor, f, inp, ref)
         if section == 'accounts':
             companies = db.execute('SELECT id,name FROM companies ORDER BY name').fetchall()
             fields = options('company_id','Firma',[(r['id'],r['name']) for r in companies])+inp('name','Ad soyad')+inp('email','E-posta','email')+inp('password','Başlangıç parolası (12–128 karakter)','password')
@@ -1116,10 +1120,13 @@ def handle(h, path, post):
                 from . import account_security
                 body = account_security.handle_sales(h,db,info,csrf,None,False,None)
                 render(c,h,'Hesap güvenliği',body,identity,tab='profile')
+            elif path in ('/sales','/satis') and not actor.founder and query.get('tab',[''])[0] in REP_EXTRA_TABS:
+                tab = query.get('tab')[0]
+                render(c,h,'ERNASA Sales Hub',content(c,db,identity,tab,query.get('month',[None])[0] if tab=='bonus' else None),identity,tab=tab)
             elif path in ('/sales','/satis'):
                 default_tab = 'accounts' if actor.founder else 'overview'
                 tab = query.get('tab',[default_tab])[0]
-                allowed_tabs = tuple(key for key,_ in FOUNDER_TABS) if actor.founder else ('overview','customers','opportunities','proposals','tasks','finance','bonus','payments','catalog','resources','profile')
+                allowed_tabs = tuple(key for key,_ in FOUNDER_TABS) if actor.founder else ('overview','customers','opportunities','proposals','tasks','finance','payments','catalog','resources','profile')
                 if tab not in allowed_tabs:
                     sales.fail('Ekran bulunamadı.',404)
                 render(c,h,'Satış Yönetimi' if actor.founder else 'ERNASA Sales Hub',content(c,db,identity,tab,query.get('ref',[None])[0] if tab=='payments' else (query.get('month',[None])[0] if tab=='bonus' else None)),identity,tab=tab)
