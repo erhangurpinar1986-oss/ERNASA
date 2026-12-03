@@ -185,13 +185,21 @@ def report_sections(text):
     return sections
 
 
-def _report_view(interview, text, assessment):
-    """Dört ayrı değerlendirme alanı + özet. Rapor yalnızca tamamlanmış mülakatta 'hazır' sayılır."""
+def _report_view(interview, text, assessment, info=None, can_regenerate=False):
+    """Dört ayrı değerlendirme alanı + özet. Rapor yalnızca tamamlanmış mülakatta 'hazır' sayılır.
+
+    Rapor üretim hatası teknik bir durumdur; adayın mülakat sonucu olarak gösterilmez."""
     if not interview:
         return None
     ready = bool(text and str(text).strip()) and interview.get("status") == "completed"
     parsed = hr_flow_report.parse(text if ready else "")
+    info = info or {}
+    completed = interview.get("status") == "completed"
     view = {"ready": ready, "text": text if ready else None,
+            "assessment_attempts": info.get("attempts"),
+            "assessment_retry_at": info.get("next_attempt_at") if assessment == "queued" else None,
+            "assessment_technical_error": bool(info.get("last_error")) and not ready,
+            "can_regenerate": bool(can_regenerate and completed and not ready and assessment in (None, "failed")),
             "created_at": interview.get("report_at") if ready else None,
             "format": parsed["format"] if ready else None,
             "missing_sections": parsed["missing"] if ready else [],
@@ -587,7 +595,7 @@ def detail(actor, app_id):
         interview = interviews.get(app_id)
         permission, booking = permissions.get(app_id), bookings.get(app_id)
         appointment, availability = appointments.get(app_id), outbox.get(app_id)
-        email, answers, assessment = None, [], None
+        email, answers, assessment, assessment_info = None, [], None, {}
         if interview:
             cursor.execute("""SELECT status,initiated_at,sent_at,provider_message_id FROM ik_invitation_email_sends
                 WHERE token=? AND company_id=?""", (interview["token"], tenant))
@@ -599,10 +607,11 @@ def detail(actor, app_id):
             for row in cursor.fetchall():
                 unique.setdefault(row["question_number"], dict(row))
             answers = list(unique.values())
-            cursor.execute("SELECT status FROM ik_interview_assessments WHERE token=? AND company_id=?",
-                           (interview["token"], tenant))
+            cursor.execute("""SELECT status,attempts,last_error,next_attempt_at FROM ik_interview_assessments
+                WHERE token=? AND company_id=?""", (interview["token"], tenant))
             row = cursor.fetchone()
             assessment = row["status"] if row else None
+            assessment_info = dict(row) if row else {}
         cursor.execute("""SELECT event,occurred_at FROM flow_candidate_events
             WHERE company_id=? AND application_id=? ORDER BY occurred_at""", (tenant, app_id))
         events = [dict(row) for row in cursor.fetchall()]
@@ -670,7 +679,8 @@ def detail(actor, app_id):
                 "match_score": ats_details.get("match_score"), "coverage": ats_details.get("evidence_coverage"),
                 "requirements": ats_details.get("requirements", []), "reason": ats_details.get("reason"),
                 "source": ats_details.get("source")} if screening else None,
-        "report": _report_view(interview, report_text, assessment),
+        "report": _report_view(interview, report_text, assessment, assessment_info,
+                               can_regenerate=actor.role in MANAGERS),
         "interview": {"status": interview["status"], "created_at": interview["created_at"],
                       "expires_at": interview["expires_at"], "reference": subject_ref(interview["token"])} if interview else None,
         "answers": answers,
@@ -812,3 +822,19 @@ def _public(row):
     return {"id": row["id"], "decision": row["decision"], "label": DECISION_LABELS[row["decision"]],
             "reason": row["reason"], "decided_by": row["decided_by"], "decided_at": row["decided_at"],
             "schedule_id": row["schedule_id"], "training_assigned": bool(row["training_token_hash"])}
+
+
+def regenerate_report(actor, app_id):
+    """İK Karar Merkezi → "Raporu Yeniden Oluştur": adayın kayıtlı cevaplarından raporu kuyruğa alır.
+
+    Aday yeniden mülakata alınmaz; mevcut rapor varsa veya iş sürüyorsa yeni AI çağrısı yapılmaz."""
+    import interview_assessments
+    if actor.company_id is None or actor.role not in MANAGERS:
+        raise HTTPException(403, "Raporu yeniden oluşturma yetkisi yalnızca firma yöneticisindedir.")
+    with closing(get_connection()) as db:
+        cursor = db.cursor()
+        app = ats.application(cursor, actor, app_id)
+        interview = _collect(cursor, actor, [app])[1].get(app_id)
+    if not interview:
+        raise HTTPException(404, "Bu başvuruya bağlı mülakat bulunamadı.")
+    return {"assessment_status": interview_assessments.retry(actor, interview["token"])}
