@@ -101,9 +101,9 @@ def test_full_paid_flow_over_http(env):
 
     status, _, html = request(server, "GET", f"/odeme/{ref}")
     assert status == 200
-    # Growth 269.99 USD * 42.5 = 11474.575 -> 11474.58 net; KDV 2294.92; total 13769.50
-    assert "11.474,58 TL" in html and "2.294,92 TL" in html and "13.769,50 TL" in html
-    assert "Müşteri Lojistik A.Ş." in html and "500 aday" in html and "TCMB" in html
+    # Growth 272.46 USD * 42.5 = 11.579,55 TL net; KDV 2.315,91 TL; total 13.895,46 TL
+    assert "11.579,55 TL" in html and "2.315,91 TL" in html and "13.895,46 TL" in html
+    assert "Müşteri Lojistik A.Ş." in html and "100 aday" in html and "TCMB" in html
 
     origin = server.origin
     status, _, html = request(server, "POST", f"/odeme/{ref}", b"csrf=&terms=0",
@@ -112,22 +112,22 @@ def test_full_paid_flow_over_http(env):
     status, headers, _ = request(server, "POST", f"/odeme/{ref}", b"terms=1",
                                  {"Content-Type": "application/x-www-form-urlencoded", "Origin": origin})
     assert status == 303 and headers["Location"].endswith(f"/odeme/{ref}")
-    assert shop["products"] == {"P1": 1376950}
+    assert shop["products"] == {"P1": 1389546}
     status, _, html = request(server, "GET", f"/odeme/{ref}")
     assert "https://www.shopier.com/P1" in html and "Shopier ile güvenli öde" in html
 
     # Forged/mismatched notifications activate nothing
     assert webhook(server, shop, "o-bad", "P1", 100, "w0")[0] == 200
-    assert webhook(server, shop, "o-cv", "CV-PRODUCT", 1376950, "w-cv")[0] == 200
+    assert webhook(server, shop, "o-cv", "CV-PRODUCT", 1389546, "w-cv")[0] == 200
     assert db.execute("SELECT COUNT(*) FROM billing_periods").fetchone()[0] == 0
 
     # Real-shaped paid order: activates once, books collection + 25% commission
-    assert webhook(server, shop, "o1", "P1", 1376950, "w1")[0] == 200
-    assert webhook(server, shop, "o1", "P1", 1376950, "w1")[0] == 200  # Shopier retry
-    assert webhook(server, shop, "o1", "P1", 1376950, "w2")[0] == 200  # duplicate order, new delivery
+    assert webhook(server, shop, "o1", "P1", 1389546, "w1")[0] == 200
+    assert webhook(server, shop, "o1", "P1", 1389546, "w1")[0] == 200  # Shopier retry
+    assert webhook(server, shop, "o1", "P1", 1389546, "w2")[0] == 200  # duplicate order, new delivery
     assert db.execute("SELECT COUNT(*) FROM billing_periods").fetchone()[0] == 1
     period = db.execute("SELECT * FROM billing_periods").fetchone()
-    assert (period["capacity"], period["positions"], period["hr_users"]) == (500, 10, 3)
+    assert (period["capacity"], period["positions"], period["hr_users"]) == (100, 2, 3)
     m = db.execute("SELECT * FROM sales_commissions").fetchall()
     assert len(m) == 1 and m[0]["rate"] == 25 and m[0]["amount_minor"] == 265625  # 62.50 USD x 42.50
 
@@ -252,19 +252,19 @@ def test_bank_transfer_flow_over_http(env):
     cmd(db, FOUNDER, "bank_settings", bank_name="Synthetic Bank", account_holder="ERNASA Test Ltd.",
         iban="TR33 0006 1005 1978 6457 8413 26", enabled="1")
     _, _, html = request(server, "GET", f"/odeme/{ref}")
-    assert "Havale / EFT / FAST bilgilerini göster" in html and "13.769,50 TL" in html
+    assert "Havale / EFT / FAST bilgilerini göster" in html and "13.895,46 TL" in html
     status, headers, _ = request(server, "POST", f"/odeme/{ref}", b"method=bank&terms=1", form)
     assert status == 303 and not shop["products"]
     _, _, html = request(server, "GET", f"/odeme/{ref}")
     reference = db.execute("SELECT payment_reference FROM billing_checkouts WHERE provider='bank_transfer'").fetchone()[0]
-    assert "TR33 0006 1005 1978 6457 8413 26" in html and "13.769,50 TL" in html and reference in html
+    assert "TR33 0006 1005 1978 6457 8413 26" in html and "13.895,46 TL" in html and reference in html
     page = sales_http.content(app, db, ident_f, "payments")
     assert "Bekleyen Havale / EFT / FAST ödemeleri" in page and reference in page
     assert "Bekleyen Havale" not in sales_http.content(app, db, (REP, "csrf", {"name": "A", "email": "a@example.test"}), "payments")
     checkout_id = db.execute("SELECT id FROM billing_checkouts WHERE provider='bank_transfer'").fetchone()[0]
     with pytest.raises(sales.Invalid, match="tutar"):
         cmd(db, FOUNDER, "confirm_bank", checkout_id=checkout_id, transaction_id="DEKONT-77", gross_tl="13.769,49")
-    out = cmd(db, FOUNDER, "confirm_bank", checkout_id=checkout_id, transaction_id="DEKONT-77", gross_tl="13.769,50")
+    out = cmd(db, FOUNDER, "confirm_bank", checkout_id=checkout_id, transaction_id="DEKONT-77", gross_tl="13.895,46")
     assert "etkinleştirildi" in out["detail"]
     m = db.execute("SELECT rate, amount_minor FROM sales_commissions").fetchall()
     assert [tuple(r) for r in m] == [(25, 265625)]

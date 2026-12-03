@@ -301,7 +301,7 @@ def _commission_context(db, checkout, quote, now):
     fx = commission_fx_for_quote(quote)
     if fx is None:
         return None
-    prev = db.execute("""SELECT q.plan_name, q.monthly_usd FROM billing_periods p
+    prev = db.execute("""SELECT q.plan_name, q.monthly_usd, p.period_end FROM billing_periods p
                          JOIN billing_subscriptions s ON s.id=p.subscription_id
                          JOIN billing_quotes q ON q.id=p.quote_id
                          JOIN billing_checkout_requests x ON x.checkout_id=p.checkout_id
@@ -319,6 +319,17 @@ def _commission_context(db, checkout, quote, now):
         db.execute("ROLLBACK TO SAVEPOINT upgrade_probe")
         same_month = 0
     db.execute("RELEASE SAVEPOINT upgrade_probe")
+    # Re-acquisition facts (founder rule 03.12.2026): last paid period end of this product and whether the
+    # company still has another active (paid, not test) product on the collection day.
+    today = now.astimezone(ISTANBUL).date().isoformat()
+    other = db.execute("""SELECT 1 FROM billing_periods p JOIN billing_subscriptions s ON s.id=p.subscription_id
+                          JOIN billing_checkout_requests x ON x.checkout_id=p.checkout_id
+                          JOIN billing_payment_requests r ON r.ref=x.request_ref
+                          WHERE s.company_id=? AND s.product<>? AND r.is_test=FALSE AND p.period_end>=?
+                            AND s.status NOT IN ('refunded')""",
+                       (checkout["company_id"], quote["product"], today)).fetchone()
+    fx.update(previous_period_end=max((str(r["period_end"])[:10] for r in prev), default=None),
+              period_start=str(quote["period_start"])[:10], other_product_active=other is not None)
     fx.update(prior_paid_periods=len(prev), product=quote["product"], plan=quote["plan_name"],
               company_id=checkout["company_id"], upgrades_same_month=int(same_month),
               previous_plan=prev[0]["plan_name"] if prev else None,

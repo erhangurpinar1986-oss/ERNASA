@@ -47,6 +47,8 @@ a.btnlink{display:inline-block;border:1px solid #133d66;border-radius:8px;paddin
 <section aria-labelledby="h-media"><h2 id="h-media">Sunum ve kayıt merkezi</h2><div class="media" id="media"></div></section>
 <section aria-labelledby="h-qa"><h2 id="h-qa">Soru ve cevap detayları</h2><p class="note">Her deneme ayrı kaydedilir; yanlış cevaplar sonradan doğru cevap verilse de silinmez.</p><div id="questions"></div></section>
 <section aria-labelledby="h-written"><h2 id="h-written">Yazılı uygulamalar ve satış provası</h2><div id="written"></div></section>
+<section aria-labelledby="h-v10" id="v10Section" hidden><h2 id="h-v10">Akademi V10 — yetkinlik doğrulaması, müşteri kazanma laboratuvarı, AI müşteri görüşmeleri ve 60 günlük plan</h2>
+<p class="note">Kural tabanlı CONTROL/ürün uyumu işaretleri inceleme içindir; otomatik karar değildir. Aksan, ses tonu ve görünüş değerlendirilmez.</p><div id="v10"></div></section>
 <section aria-labelledby="h-ai"><h2 id="h-ai">Yapay zekâ değerlendirmesi</h2><div id="ai"></div></section>
 <section aria-labelledby="h-decision" id="decision"><h2 id="h-decision">İK karar merkezi</h2>
 <p class="note">Yapay zekâ değerlendirmesi karar desteğidir. Nihai kararı yetkili İK uzmanı verir.</p>
@@ -109,9 +111,55 @@ function draw(){
  $('activities').replaceChildren(...d.activities.map(a=>row([a.label,pill(a.status,a.status_label),a.detail||(a.media?'Gönderim '+when(a.media.submitted_at)+' · '+dur(a.media.duration_seconds):(a.submitted_at?'Gönderim '+when(a.submitted_at):(a.status==='not_applicable'?'Bu eğitimde görüntülü sunum açık değil.':'Kayıt yok')))])));
  $('lessons').replaceChildren(...d.lessons.map(l=>row([l.title,String(l.questions),l.answered?l.first_correct+'/'+l.questions:'—',l.answered?l.final_correct+'/'+l.questions:'—',l.practice_text?'Var':(l.practice_legacy_text?'Yalnız cihazda (eski)':'Yok'),
   h('span',{},pill(l.status,l.status_label),l.legacy_without_history?h('small',{text:' eski kayıt · geçmiş yok'}):null)])));
- drawMedia();drawQuestions();drawWritten();drawAI();drawReviews();
+ drawMedia();drawQuestions();drawWritten();drawV10();drawAI();drawReviews();
  for(const id of ['approve','retrain','extra','repeat'])$(id).disabled=!d.can_decide||!r||r.status!=='finalized';
  $('erase').disabled=!d.can_decide;
+}
+function drawV10(){
+ const d=report,v=d.v10,box=$('v10');
+ $('v10Section').hidden=!(v||d.v10_enabled);
+ if(!v){box.replaceChildren(h('p',{class:'warn',text:'V10 faaliyetleri henüz yapılmadı.'}));return;}
+ const st=s=>({completed:'Tamamlandı',active:'Devam ediyor'}[s]||'Yapılmadı');
+ const parts=[];
+ const convo=(title,block,ai)=>{if(!block)return h('div',{class:'card'},h('h3',{text:title}),h('p',{class:'warn',text:'Yapılmadı.'}));
+  const det=h('details',{},h('summary',{text:'Konuşma dökümü ('+block.turns.length+' tur)'}));
+  for(const t of block.turns){det.append(h('p',{class:'attempt'},h('b',{text:(t.role==='ai'?ai:'Aday')+(t.role==='candidate'&&t.input_mode==='voice'?' (sesli)':'')+': '}),t.text));
+   if(t.has_audio)det.append(h('audio',{controls:true,preload:'none',src:'/api/egitim/ik/v10-ses/'+t.turn_id,'aria-label':'Aday cevabı ses kaydı'}));}
+  const flags=block.flags||[];
+  return h('div',{class:'card'},h('h3',{text:title}),pill(block.status==='completed'?'completed':'started',st(block.status)),
+   h('p',{class:'note',text:'Biçim: '+(block.mode==='voice'?'sesli':'yazılı')+' · Süre: '+dur(block.duration_seconds)+
+     (block.personas_covered!=null?' · Görüşülen müşteri: '+block.personas_covered+'/'+(block.personas_total||8):'')+
+     (block.interview_available!=null?(block.interview_available?' · Mülakat cevaplarına dayalı':' · Mülakat verisi yok; Akademi sonuçlarına dayalı'):'')}),
+   flags.length?h('div',{},h('p',{class:'warn',text:'İnceleme gerektiren ifadeler ('+flags.length+'):'}),...flags.map(f=>h('p',{class:'attempt',text:f.label+' — “'+f.quote+'”'}))):h('p',{class:'note',text:'İşaretlenen ifade yok.'}),det);};
+ parts.push(convo('Kişiye özel yetkinlik doğrulaması',v.verification,'Soru'));
+ parts.push(convo('AI müşteri görüşmeleri',v.customer,'Müşteri'));
+ const cus=v.customer;
+ if(cus&&cus.personas){parts.push(h('div',{class:'card'},h('h3',{text:'AI müşteri görüşmesi sonuçları'}),
+  h('p',{class:'note',text:'Müşteri profilleri adaya gösterilmedi; ikna düzeyi adayın cevaplarına göre değişti.'}),
+  ...cus.personas.map(x=>h('p',{class:'attempt'},h('b',{text:x.label+': '}),x.outcome?(x.outcome_label+(x.outcome_source==='rule'?' (kural)':'')+' · İkna '+x.persuasion_start+' → '+x.persuasion_end+' · '+(x.outcome_reason||'')):'Görüşülmedi',h('br'),h('small',{text:'Profil: '+x.profile})))));}
+ const lab=v.lab;
+ parts.push(h('div',{class:'card'},h('h3',{text:'Müşteri kazanma laboratuvarı (sentetik senaryo)'}),
+  lab?h('div',{},h('p',{class:'note',text:lab.done+'/'+lab.total+' aşama'}),...lab.stages.map(x=>{
+   if(x.status!=='submitted')return h('p',{class:'attempt warn',text:x.no+'. '+x.title+' — yapılmadı'});
+   const det=h('details',{},h('summary',{text:x.no+'. '+x.title+' — '+x.score+'/100 · '+(x.source==='ai'?'AI + kural':'yalnız kural (AI yok)')+(x.attempts>1?' · '+x.attempts+' deneme':'')}));
+   for(const c of x.checks)det.append(h('p',{class:'attempt'+(c.ok?'':' warn'),text:(c.ok?'✓ ':'✗ ')+c.label}));
+   if(x.ai){if(x.ai.errors.length)det.append(h('p',{class:'attempt',text:'Hatalar: '+x.ai.errors.join(' · ')}));
+    if(x.ai.improvements.length)det.append(h('p',{class:'attempt',text:'Geliştirilecek: '+x.ai.improvements.join(' · ')}));}
+   for(const hst of x.history||[]){const pl=hst.payload||{};det.append(h('p',{class:'attempt',style:'white-space:pre-wrap',
+     text:'Deneme '+hst.attempt+' ('+when(hst.submitted_at)+', '+hst.score+'/100): '+(pl.turns?pl.turns.map(t=>(t.role==='ai'?'Müşteri: ':'Aday: ')+t.text).join('\n'):
+       [pl.company&&'Firma: '+pl.company,pl.profile&&'Profil: '+pl.profile,pl.package&&'Paket: '+pl.package,pl.monthly_excl_vat&&'Teklif: '+pl.monthly_excl_vat+' + KDV '+pl.vat+' = '+pl.monthly_incl_vat+' USD',pl.objection&&'İtiraz: '+pl.objection,pl.text].filter(Boolean).join('\n'))}));}
+   return det;})):h('p',{class:'warn',text:'Yapılmadı.'})));
+ const plan=v.sales_plan;
+ parts.push(h('div',{class:'card'},h('h3',{text:'60 günlük satış faaliyet planı'}),
+  plan?h('div',{},h('p',{class:'note',text:'Sürüm '+plan.version+' · Gönderim: '+when(plan.submitted_at)+' · Toplam gönderim: '+plan.versions}),
+   h('p',{class:'attempt',text:'Araştırma günlük/haftalık: '+plan.plan.daily_research+'/'+plan.plan.weekly_research+' · İletişim '+plan.plan.contacts+' · Görüşme '+plan.plan.meetings+' · Demo '+plan.plan.demos+' · Teklif '+plan.plan.offers+' · Satış '+plan.plan.sales}),
+   h('p',{class:'attempt',text:'Paketler: '+Object.entries(plan.plan.packages).filter(([,n])=>n).map(([k,n])=>k+' × '+n).join(', ')}),
+   h('p',{class:'attempt',text:'Gelir (KDV hariç): aday '+plan.plan.revenue_usd+' USD · CONTROL '+plan.checks.expected_revenue_usd+' USD · Komisyon: aday '+plan.plan.commission_usd+' USD · CONTROL '+plan.checks.expected_commission_usd+' USD'}),
+   plan.checks.errors.length?h('p',{class:'warn',text:'Hatalar: '+plan.checks.errors.join(' · ')}):h('p',{class:'note',text:'Hesap ve tutarlılık kontrolleri: hata yok.'}),
+   plan.checks.warnings.length?h('p',{class:'attempt',text:'Uyarılar: '+plan.checks.warnings.join(' · ')}):null,
+   h('p',{class:'note',text:((plan.checks.success_bonus||plan.checks.campaign||{}).text||'')+(plan.checks.success_bonus&&plan.checks.success_bonus.monthly_bonus_usd!=null?' Plan: aylık ortalama uygun satış '+plan.checks.success_bonus.monthly_average_basis_usd+' USD → aylık kademe '+plan.checks.success_bonus.monthly_bonus_usd+' USD (tahmini).':'')}),
+   plan.plan.narrative?h('p',{style:'white-space:pre-wrap',text:plan.plan.narrative}):null):h('p',{class:'warn',text:'Yapılmadı.'})));
+ box.replaceChildren(h('div',{class:'media'},...parts));
 }
 function drawMedia(){
  const d=report,cards=[];

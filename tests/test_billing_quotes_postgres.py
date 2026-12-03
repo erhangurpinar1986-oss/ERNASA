@@ -42,11 +42,11 @@ def test_checkout_quote_is_tenant_scoped_time_limited_and_immutable():
             row = active_quote(db, company_id=company_id, quote_id=quote_id, now=now)
             assert row["period_end"] == date(2027, 2, 28)
             assert (row["currency"], row["capacity"], row["positions"], row["hr_users"]) == (
-                "TRY", 100, 2, 1,
+                "TRY", 10, 1, 1,
             )
-            # Approved Starter sale price 109.99 USD * 48.1234 = 5293.0928 -> 5293.09 TL net
+            # Approved Starter sale price 108.98 USD * 48.1234 -> 5244.49 TL net
             assert (row["net_minor"], row["vat_minor"], row["gross_minor"]) == (
-                529309, 105862, 635171,
+                524449, 104890, 629339,
             )
             assert active_quote(db, company_id=company_id + 1, quote_id=quote_id, now=now) is None
             assert active_quote(

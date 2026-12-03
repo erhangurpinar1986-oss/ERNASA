@@ -324,7 +324,7 @@ def test_customer_page_shows_company_package_period_amounts_and_both_methods(env
     html = conn.getresponse().read().decode()
     start = date.fromisoformat(START)
     for text in ("Müşteri Lojistik A.Ş.", "Kadıköy", "1234567890", "Moda Cad. 1", "HR FLOW", "Growth",
-                 "Aylık 500 aday işlem hakkı", f"Abonelik dönemi: {start:%d.%m.%Y} – ",
-                 "11.474,58 TL", "2.294,92 TL", "13.769,50 TL",
+                 "Aylık 100 aday işlem hakkı", f"Abonelik dönemi: {start:%d.%m.%Y} – ",
+                 "11.579,55 TL", "2.315,91 TL", "13.895,46 TL",
                  "Kredi kartı / banka kartı (Shopier)", "Havale / EFT / FAST"):
         assert text in html, text

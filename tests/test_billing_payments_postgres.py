@@ -57,11 +57,11 @@ def test_migration_005_and_paid_order_activation_on_postgres(monkeypatch):
         assert bp.activate_from_order(db, order_id="pg-o1", fetch=fetch, contract=bp.OFFICIAL_CONTRACT, now=now) == "already_processed"
         period = db.execute("SELECT p.* FROM billing_periods p JOIN billing_subscriptions s ON s.id=p.subscription_id "
                             "WHERE s.company_id=?", (company_id,)).fetchone()
-        assert (period["capacity"], period["positions"], period["hr_users"]) == (1000, 20, 5)
+        assert (period["capacity"], period["positions"], period["hr_users"]) == (250, 5, 5)
         assert tuple(db.execute("SELECT package, starts, ends, status FROM subscriptions WHERE company_id=?",
                                 (company_id,)).fetchone()) == ("HR FLOW Business", "2027-01-01", "2027-01-31", "Aktif")
         assert tuple(db.execute("SELECT operation_quota, user_quota FROM service_terms WHERE company_id=?",
-                                (company_id,)).fetchone()) == (1000, 5)
+                                (company_id,)).fetchone()) == (250, 5)
         db.execute("SAVEPOINT mutation_attempt")
         with pytest.raises(psycopg2.errors.RaiseException):
             db.execute("UPDATE billing_periods SET capacity=1 WHERE id=?", (period["id"],))
@@ -115,7 +115,7 @@ def test_migration_007_bank_transfer_confirmation_on_postgres():
         rate = ExchangeRate(Decimal("42.50000000"), date(2026, 11, 25))
         checkout_id = bp.start_bank_checkout(db, ref=ref, rate=rate, vat_rate=Decimal("0.20"), now=now)
         shown = bp.bank_checkout(db, ref)
-        assert shown["iban"] == "TR330006100519786457841326" and shown["gross_minor"] == 1376950
+        assert shown["iban"] == "TR330006100519786457841326" and shown["gross_minor"] == 1389546
         assert [r["id"] for r in bp.pending_bank_payments(db)] == [checkout_id]
         db.execute("SAVEPOINT snapshot")
         with pytest.raises(psycopg2.errors.RaiseException):
@@ -126,9 +126,9 @@ def test_migration_007_bank_transfer_confirmation_on_postgres():
             bp.confirm_bank_payment(db, actor=actor, checkout_id=checkout_id, transaction_id="PG-TX-1",
                                     gross_minor=1376949, now=now)
         assert bp.confirm_bank_payment(db, actor=actor, checkout_id=checkout_id, transaction_id="PG-TX-1",
-                                       gross_minor=1376950, now=now) == "activated"
+                                       gross_minor=1389546, now=now) == "activated"
         assert bp.confirm_bank_payment(db, actor=actor, checkout_id=checkout_id, transaction_id="PG-TX-1",
-                                       gross_minor=1376950, now=now) == "already_processed"
+                                       gross_minor=1389546, now=now) == "already_processed"
         assert db.execute("SELECT status FROM billing_subscriptions WHERE company_id=?",
                           (company_id,)).fetchone()[0] == "active"
         assert bp.pending_bank_payments(db) == []

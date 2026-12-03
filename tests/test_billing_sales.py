@@ -103,8 +103,8 @@ def test_first_period_25_then_5_on_net_basis_and_visible_only_to_owner(db):
     assert [r["rate"] for r in rows] == [5, 25] or sorted(r["rate"] for r in rows) == [5, 25]
     net = db.execute("SELECT net_minor FROM billing_quotes q JOIN billing_checkouts c ON c.quote_id=q.id WHERE c.id=?", (c1,)).fetchone()[0]
     first = next(r for r in rows if r["rate"] == 25)
-    # Business: sale 539.99 USD (net 22949.58 TL), commission basis 499.99 USD * 42.5 = 21249.58 TL
-    assert net == 2294958 and first["collection_net_minor"] == net
+    # Business: sale 544.94 USD (net 23.159,95 TL), commission basis 499.99 USD * 42.5 = 21249.58 TL
+    assert net == 2315995 and first["collection_net_minor"] == net
     # Business: 499.99 USD x %25 = 125.00 USD x 42.50 = 5.312,50 TL fixed at the sale rate
     assert first["basis_minor"] == 2124958 and first["commission_minor"] == 531250
     assert first["commission_window"] == "2026-12-01 – 2026-12-15"
@@ -132,32 +132,34 @@ def test_direct_sale_has_no_commission_and_only_founder_can_create_it(db):
 
 def test_checkout_reuses_live_link_refuses_paid_and_needs_flag(db, monkeypatch):
     _, _, prop = approved_proposal(db)
-    ref = bp.create_payment_request(db, actor=REP, proposal_id=prop, product="hr_flow", plan_name="PRO",
+    ref = bp.create_payment_request(db, actor=REP, proposal_id=prop, product="hr_flow", plan_name="Enterprise",
                                     period_start=date(2026, 12, 1), now=NOW)
     create, seen = fake_shopier("P-1")
     kw = dict(ref=ref, rate=RATE, vat_rate=Decimal("0.20"), now=NOW, create_product=create, image_url="https://x/l.png")
     url = bp.start_checkout(db, **kw)
     assert bp.start_checkout(db, **kw) == url  # same 15-minute link, no second Shopier product
     assert db.execute("SELECT COUNT(*) FROM billing_checkouts").fetchone()[0] == 1
-    # PRO 1079.99 USD * 42.5 = 45899.575 -> 45899.58 net, KDV 9179.92, total 55079.50
-    assert seen["gross_minor"] == 5507950 and ref in seen["title"]
+    # Enterprise 1089.89 USD * 42.5 -> 46.320,33 TL net, KDV 9.264,07 TL, total 55.584,40 TL
+    assert seen["gross_minor"] == 5558440 and ref in seen["title"]
     pay(db, db.execute("SELECT checkout_id FROM billing_checkout_requests").fetchone()[0], "o1")
     with pytest.raises(bp.PaymentRejected, match="zaten ödendi"):
         bp.start_checkout(db, **kw)
     monkeypatch.setenv("HR_PAYMENTS_ENABLED", "0")
-    ref2 = bp.create_payment_request(db, actor=REP, proposal_id=prop, product="hr_flow", plan_name="PRO",
+    ref2 = bp.create_payment_request(db, actor=REP, proposal_id=prop, product="hr_flow", plan_name="Enterprise",
                                      period_start=date(2027, 1, 1), now=NOW)
     with pytest.raises(bp.PaymentRejected, match="etkin değil"):
         bp.start_checkout(db, **{**kw, "ref": ref2})
 
 
-def test_existing_customer_zero_and_separate_product_five_percent(db):
+def test_existing_customer_zero_and_second_product_five_percent_from_first_period(db):
     _, _, prop = approved_proposal(db, classification="existing")
     pay(db, link(db, prop, "P-1"), "o1")
     _, _, prop2 = approved_proposal(db, kind="addon", company=21, tax="2234567890")
     pay(db, link(db, prop2, "P-2", product="education", plan="Growth"), "o2")
-    # policy 2026-11-27: existing (not won) customer %0; separate product of a won customer %5 from period 1
+    # EK-1 Sürüm 2 (28.11.2026): existing (not won) customer %0; second product of a won customer %5 incl. first period
     assert [r[0] for r in db.execute("SELECT rate FROM sales_commissions")] == [0, 5]
+    pay(db, link(db, prop2, "P-3", product="education", plan="Growth", start=date(2027, 1, 1)), "o3")
+    assert [r[0] for r in db.execute("SELECT rate FROM sales_commissions ORDER BY rowid")][-1] == 5  # sonraki dönem %5
 
 
 def test_rep_cannot_create_link_for_others_or_unapproved_proposal(db):

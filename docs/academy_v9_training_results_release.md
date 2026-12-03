@@ -46,13 +46,14 @@ Bu sürüm **kurucu onayı olmadan canlıya alınmaz.** Render `ERNASA` servisin
 
 ## 6. Son kalite kontrolü (02.12.2026) eklemeleri
 
-* **Ticari kurallar — tek kaynak ERNASA CONTROL (02.12.2026 13:50 talimatı):** oranlar, kural metinleri ve
-  örnekler `control/commission_policy.py`, fiyatlar/komisyon matrahları/paket adları `control/billing_catalog.py`
-  içindedir. Ödeme motoru (`control/sales.py`), Sales Hub fiyat/kaynak/sözleşme şablonu ekranları, komisyon
-  raporu ve Akademi (ders, soru bankası, sınav, SSS, komisyon simülasyonu) bu iki modülden okur; başka modülde
-  oran tanımlanırsa `test_no_module_defines_commission_rates_outside_control_policy` başarısız olur. CONTROL'de
-  yapılan değişiklik Akademi önbelleğini (politika parmak izi) kendiliğinden yeniler. Oranlar değiştirilmedi;
-  kesinleşmiş hak edişler saklanan anlık görüntüden okunur ve yeniden hesaplanmaz.
+* **Ticari kurallar — tek kaynak ERNASA CONTROL (kurucu kararı 02.12.2026 14:34):** oranlar
+  `control/commission_policy.py` (EK-1 Sürüm 2, 28.11.2026: ilk ürün %25 → %5 · yükseltme ayı pozitif matrah farkı × %2, sonra yeni paket × %5 · ikinci ürün ilk dönem dahil %5 ·
+  yeniden abonelik %5 · mevcut müşteri %0 · WhatsApp API komisyon dışı · özel proje CONTROL kararı), paketler ve
+  fiyatlar `control/billing_catalog.py` (Starter/Growth/Business/Enterprise; satış = matrah × 1,0899; KDV %20 ayrı;
+  ödeme maliyeti ve KDV matraha dahil değil). Ödeme motoru, teklif/ödeme ekranları, Sales Hub, komisyon raporu,
+  Akademi (ders, soru bankası, sınav, SSS, simülasyon) ve yeni sözleşme şablonu/temsilci kılavuzunun ticari
+  bölümleri (`python -m control.sales_documents --write`) buradan üretilir. Önceki katalog (2026-11-27) yalnızca
+  geçmiş tekliflerin matrahını tanımak için tutulur; kesinleşmiş hak edişler yeniden hesaplanmaz.
 * **Ölçme:** doğru cevap ve gerekçe sayfaya gönderilmez; seçenek sırası adaya özel (belirteçten türetilmiş,
   kararlı) karıştırılır; `/v9/deneme` sunucuda değerlendirir. 22 + 7 tekrarlayan soru derse özgü vaka
   sorularıyla değiştirildi. 20 soruluk, tek denemelik genel yeterlilik sınavı (`/v9/sinav`) ve beş yetkinlik

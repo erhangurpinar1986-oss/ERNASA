@@ -18,7 +18,7 @@ from . import billing_payments as bp, shopier_hr, tcmb_rates
 from .billing_quotes import TEST_GROSS_LABEL, TEST_PLAN, amounts_for, find_plan
 from .ik_bridge import ISTANBUL
 
-VAT_RATE = Decimal("0.20")
+from .billing_catalog import VAT_RATE  # noqa: E402  tek kaynak: merkezi katalog
 LABELS = {"hr_flow": "ERNASA HR FLOW", "education": "ERNASA Eğitim Platformu"}
 STATUS = {"pending": "Ödeme bekleniyor", "paid": "Ödendi", "failed": "Başarısız", "expired": "Süresi doldu",
           "cancelled": "İptal edildi", "refunded": "İade edildi"}
