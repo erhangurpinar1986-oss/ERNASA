@@ -61,10 +61,24 @@ def _digest(token):
     return hashlib.sha256(token.encode()).hexdigest()
 
 
+_schema_ready = set()
+
+
+def _db_key(db):
+    if hasattr(db, 'raw'):
+        return 'postgres'
+    return repr(tuple(tuple(r) for r in db.execute('PRAGMA database_list').fetchall()))
+
+
 def ensure_schema(db):
+    """Tablolar her veritabanı için süreç başına bir kez kurulur (her istekte DDL çalıştırmaz)."""
+    key = _db_key(db)
+    if key in _schema_ready:
+        return
     for stmt in SCHEMA:
         db.execute(stmt)
     db.commit()
+    _schema_ready.add(key)
 
 
 def _window(store, key, limit, now):
@@ -220,7 +234,9 @@ def handle(h, path, post):
         _json(h, 405, {'hata': 'salt okunur'})
         return True
     from . import app as c
-    client = (h.headers.get('X-Forwarded-For') or getattr(h, 'client_address', ('?',))[0] or '?').split(',')[0].strip()
+    # Render'ın vekil sunucusu gerçek istemci adresini X-Forwarded-For listesinin SONUNA ekler; ilk değer istemcinin yazabileceği bir değerdir.
+    forwarded = h.headers.get('X-Forwarded-For') or ''
+    client = (forwarded.split(',')[-1].strip() if os.getenv('RENDER') == 'true' and forwarded else getattr(h, 'client_address', ('?',))[0]) or '?'
     name = path[len(PREFIX):].strip('/')
     now = time.time()
     with closing(c.connect(h.server.db_path)) as db:
