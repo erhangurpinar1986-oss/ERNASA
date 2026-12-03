@@ -157,7 +157,7 @@ function drawV10(){
    h('p',{class:'attempt',text:'Gelir (KDV hariç): aday '+plan.plan.revenue_usd+' USD · CONTROL '+plan.checks.expected_revenue_usd+' USD · Komisyon: aday '+plan.plan.commission_usd+' USD · CONTROL '+plan.checks.expected_commission_usd+' USD'}),
    plan.checks.errors.length?h('p',{class:'warn',text:'Hatalar: '+plan.checks.errors.join(' · ')}):h('p',{class:'note',text:'Hesap ve tutarlılık kontrolleri: hata yok.'}),
    plan.checks.warnings.length?h('p',{class:'attempt',text:'Uyarılar: '+plan.checks.warnings.join(' · ')}):null,
-   h('p',{class:'note',text:plan.checks.campaign.text}),
+   h('p',{class:'note',text:((plan.checks.success_bonus||plan.checks.campaign||{}).text||'')+(plan.checks.success_bonus&&plan.checks.success_bonus.monthly_bonus_usd!=null?' Plan: aylık ortalama uygun satış '+plan.checks.success_bonus.monthly_average_basis_usd+' USD → aylık kademe '+plan.checks.success_bonus.monthly_bonus_usd+' USD (tahmini).':'')}),
    plan.plan.narrative?h('p',{style:'white-space:pre-wrap',text:plan.plan.narrative}):null):h('p',{class:'warn',text:'Yapılmadı.'})));
  box.replaceChildren(h('div',{class:'media'},...parts));
 }

@@ -165,14 +165,15 @@ def test_recommended_package_comes_from_control_limits():
 
 
 # --------------------------------------------------------------------------- 60 günlük plan
-def test_sixty_day_plan_checks_calculations_consistency_and_campaign(v10):
+def test_sixty_day_plan_checks_calculations_consistency_and_monthly_success_bonus(v10):
     client, _ = v10
     token, ref = assign(client)
     plan = good_plan()
     revenue, commission, _ = policy.plan_expectation([("hr_flow", "Growth", 5, "first"), ("hr_flow", "Business", 3, "first")])
     assert revenue == Decimal("2997.12") and commission == Decimal("687.50")
     ok = client.post(f"/api/egitim/{token}/v10/plan/kontrol", headers=ORIGIN, json=plan).json()
-    assert ok["ok"] and ok["errors"] == [] and "5.000,00" in ok["campaign"]
+    assert ok["ok"] and ok["errors"] == [] and "01.01.2027" in ok["success_bonus"] and "kapalıdır" in ok["success_bonus"]
+    assert "campaign" not in ok
     bad = dict(plan, weekly_research=20, meetings=400, sales=9, revenue_usd="3000", commission_usd="749.25")
     checks = client.post(f"/api/egitim/{token}/v10/plan/kontrol", headers=ORIGIN, json=bad).json()
     text = " ".join(checks["errors"])
@@ -186,11 +187,14 @@ def test_sixty_day_plan_checks_calculations_consistency_and_campaign(v10):
     assert sent["version"] == 2 and sent["ok"]
     hr = report(client, ref).json()["v10"]["sales_plan"]
     assert hr["versions"] == 2 and hr["checks"]["expected_revenue_usd"] == "2997.12" and hr["checks"]["expected_commission_usd"] == "687.50"
-    assert hr["checks"]["campaign"]["threshold_reached_in_plan"] is False
+    bonus = hr["checks"]["success_bonus"]           # 5 × Growth 249,99 + 3 × Business 499,99 = 2.749,92 → aylık 1.374,96
+    assert (bonus["plan_basis_usd"], bonus["monthly_average_basis_usd"], bonus["monthly_bonus_usd"], bonus["estimate_60_days_usd"]) == \
+        ("2749.92", "1374.96", "50.00", "100.00")
+    assert "campaign" not in hr["checks"]
     big = dict(plan, sales=8, packages={"hr_flow:Enterprise:first": 5, "hr_flow:Business:first": 3},
                revenue_usd=str(policy.plan_expectation([("hr_flow", "Enterprise", 5, "first"), ("hr_flow", "Business", 3, "first")])[0]),
                commission_usd=str(policy.plan_expectation([("hr_flow", "Enterprise", 5, "first"), ("hr_flow", "Business", 3, "first")])[1]))
-    assert lab_mod.plan_checks(lab_mod.PlanIn(**big))["campaign"]["threshold_reached_in_plan"] is True
+    assert lab_mod.plan_checks(lab_mod.PlanIn(**big))["success_bonus"]["monthly_bonus_usd"] == "150.00"   # 6.499,92 / 2 = 3.249,96
     second = dict(plan, sales=9, packages={**plan["packages"], "education:Starter:second": 1},
                   revenue_usd=str(revenue + Decimal("81.74")), commission_usd=str(commission + Decimal("3.75")))
     assert client.post(f"/api/egitim/{token}/v10/plan/kontrol", headers=ORIGIN, json=second).json()["ok"]   # ikinci ürün %5
@@ -257,7 +261,7 @@ def test_finalize_blocked_until_every_mandatory_activity_then_eleven_competency_
     with pymupdf.open(stream=pdf.content, filetype="pdf") as doc:
         text = " ".join(page.get_text() for page in doc).replace("\n", " ")
     for expected in ("Müşteri kazanma laboratuvarı — aşama sonuçları", "AI müşteri görüşmeleri — sonuçlar",
-                     "60 günlük satış faaliyet planı", "Prim kampanyası", "tam konuşma dökümü", "Soru ve cevap geçmişi",
+                     "60 günlük satış faaliyet planı", "Aylık başarı primi (tahmini)", "tam konuşma dökümü", "Soru ve cevap geçmişi",
                      "Teklif hazırlama", "Fiyat odaklıdır"):
         assert expected in text, expected
     # Sonuçlandırma sonrası V10 faaliyetleri kilitli

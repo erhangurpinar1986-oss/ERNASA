@@ -1484,6 +1484,15 @@ def _duration(seconds):
     return f"{seconds // 3600} sa {seconds % 3600 // 60} dk" if seconds >= 3600 else f"{seconds // 60} dk {seconds % 60} sn"
 
 
+def _bonus_plan_text(checks):
+    """60 günlük plan: aylık başarı primi tahmini (CONTROL kademeleri); eski kayıtlar için kampanya metni."""
+    sb = checks.get("success_bonus")
+    if not sb:
+        return (checks.get("campaign") or {}).get("text", "—")
+    return (f"Plan: aylık ortalama uygun satış {sb['monthly_average_basis_usd']} USD → aylık kademe {sb['monthly_bonus_usd']} USD "
+            f"(60 gün tahmini {sb['estimate_60_days_usd']} USD; yürürlük {sb['effective_month']}). {sb['text']}")
+
+
 def build_pdf(data, origin, generated_by=None):
     import recruitment_pdf
     from reportlab.lib import colors
@@ -1630,7 +1639,7 @@ def build_pdf(data, origin, generated_by=None):
                 ["Beklenen komisyon", f"Aday: {pl['commission_usd']} USD · CONTROL: {ch['expected_commission_usd']} USD"],
                 ["Hesap/tutarlılık hataları", "; ".join(ch["errors"]) or "Yok"],
                 ["Uyarılar", "; ".join(ch["warnings"]) or "Yok"],
-                ["Prim kampanyası", ch["campaign"]["text"] + (" Plan eşiği karşılıyor." if ch["campaign"]["threshold_reached_in_plan"] else "")],
+                ["Aylık başarı primi (tahmini)", _bonus_plan_text(ch)],
                 ["Gönderim sayısı", str(plan["versions"])]], [w * 0.35, w * 0.65]))
             if pl.get("narrative"):
                 story.append(p("Uygulama yöntemi: " + pl["narrative"][:3000], small))

@@ -290,7 +290,7 @@
     if(r.warnings.length){ const ul=el('ul'); r.warnings.forEach(x=>ul.append(el('li', {text:'Uyarı: '+x}))); box.append(ul); }
   }
   async function loadPlan(){
-    try{ const r = await call('/plan'); $id('v10Campaign').textContent = r.campaign;
+    try{ const r = await call('/plan'); $id('v10Campaign').textContent = (r.success_bonus||{}).text||'';
       if(r.plan){ const pl=r.plan.plan; for(const [k] of fields) $id('v10p_'+k).value=pl[k];
         document.querySelectorAll('#v10PlanPackages input').forEach(i=>{ i.value = pl.packages[i.dataset.pkg]||0; });
         $id('v10PlanRevenue').value=pl.revenue_usd; $id('v10PlanCommission').value=pl.commission_usd; $id('v10PlanText').value=pl.narrative||'';

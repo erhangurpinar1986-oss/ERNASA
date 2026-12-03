@@ -91,6 +91,7 @@ def ensure_billing_payment_schema(db):
         cursor.execute((CONTROL_MIGRATIONS / "008_payment_link_events.up.sql").read_text(encoding="utf-8"))
         cursor.execute((CONTROL_MIGRATIONS / "009_commission_fx.up.sql").read_text(encoding="utf-8"))
         cursor.execute((CONTROL_MIGRATIONS / "010_commission_policy.up.sql").read_text(encoding="utf-8"))
+        cursor.execute((CONTROL_MIGRATIONS / "011_success_bonus.up.sql").read_text(encoding="utf-8"))
 
 
 def ensure_billing_quote_schema(db):

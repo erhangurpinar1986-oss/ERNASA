@@ -5,7 +5,7 @@
 * Her aşama ayrı değerlendirilir: önce CONTROL'e dayalı kural kontrolleri (paket, fiyat, KDV, yetkisiz vaat), sonra
   AI geri bildirimi (hatalar + geliştirilecek yönler). AI kullanılamazsa yalnız kural sonucu kaydedilir ve bu açıkça
   "kural tabanlı" olarak gösterilir; uydurma AI yorumu üretilmez.
-* Ticari bilgiler (paketler, fiyatlar, KDV, komisyon, kampanya) yalnız CONTROL'den okunur.
+* Ticari bilgiler (paketler, fiyatlar, KDV, komisyon, aylık başarı primi) yalnız CONTROL'den okunur.
 """
 from __future__ import annotations
 
@@ -464,11 +464,9 @@ def plan_checks(plan: PlanIn):
         warnings.append("Günlük 40'tan fazla müşteri araştırması zor sürdürülür; kaliteyi koruyacak yöntemi açıkla.")
     if len(plan.narrative.strip()) < 150:
         warnings.append("Planın uygulama yöntemi (kanallar, haftalık takvim, takip) en az 150 karakterle açıklanmalı.")
-    campaign = revenue >= policy.CAMPAIGN_THRESHOLD_USD
     return {"ok": not errors, "errors": errors, "warnings": warnings, "expected_revenue_usd": str(revenue),
             "expected_commission_usd": str(commission), "rows": rows, "research_60": research_60,
-            "campaign": {"text": policy.campaign_text(), "threshold_reached_in_plan": campaign,
-                         "bonus_usd": str(policy.CAMPAIGN_BONUS_USD) if campaign else "0"}}
+            "success_bonus": policy.success_bonus_plan(rows)}
 
 
 def plan_state(cursor, digest):
@@ -609,7 +607,7 @@ async def phone_turn(token: str, body: PhoneIn, request: Request):
 
 def candidate_view(checks):
     """Adaya hatanın varlığı söylenir; doğru tutarlar (CONTROL hesabı) yalnız İK raporunda yer alır."""
-    return {"ok": checks["ok"], "errors": checks["errors"], "warnings": checks["warnings"], "campaign": checks["campaign"]["text"]}
+    return {"ok": checks["ok"], "errors": checks["errors"], "warnings": checks["warnings"], "success_bonus": checks["success_bonus"]["text"]}
 
 
 @router.post("/api/egitim/{token}/v10/plan/kontrol")
@@ -641,7 +639,8 @@ def get_plan(token: str, request: Request):
         state = plan_state(db.cursor(), digest)
     return {"plan": {"version": state["version"], "submitted_at": state["submitted_at"], "plan": state["plan"]}
             | candidate_view(state["checks"]) if state else None,
-            "campaign": policy.campaign_text(), "working_days": WORKING_DAYS_60}
+            "success_bonus": policy.success_bonus_plan([]) | {"monthly_bonus_usd": None, "estimate_60_days_usd": None},
+            "working_days": WORKING_DAYS_60}
 
 
 # --------------------------------------------------------------------------- rapor/kanıt

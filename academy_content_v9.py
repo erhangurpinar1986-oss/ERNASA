@@ -77,6 +77,18 @@ def education_text():
             "ayrıca uygulanır. Ödeme kuruluşu/banka maliyeti ve KDV komisyon matrahına dahil değildir.")
 
 
+def success_bonus_text():
+    """Aylık başarı primi — tek kaynak CONTROL (control/success_bonus.py)."""
+    from control import success_bonus as sb
+    tiers = " · ".join(f"{money(floor)} USD → {money(bonus)} USD" for floor, bonus in sb.TIERS[1:])
+    return ("Normal komisyondan bağımsız ek kazançtır; 01.01.2027'de yürürlüğe girer, bitiş tarihi yoktur ve geriye dönük "
+            "prim oluşmaz. Her takvim ayında (Türkiye saati) sıfırlanır; yalnız ulaşılan en yüksek kademe ödenir. Matrah: "
+            "tahsil edilmiş ve iade edilmemiş yeni müşteri, gerçek yeniden kazanım, ikinci ürün ve doğrulanmış yükseltme farkı "
+            "(KDV hariç USD; yenilemeler hariç; özel projeler yalnız kurucu onayıyla). Kademeler: " + tiers + ". Prim CONTROL "
+            "onayıyla kesinleşir, o günkü TCMB USD döviz satış kuruyla TL'ye sabitlenir ve takip eden ayın 1–15'i arasında "
+            "ödenir. Eski 60 günlük kampanya kapalıdır.")
+
+
 def faq_entries():
     """İK Müdürü soru bankasındaki ticari sorular; CONTROL politikasından ve kataloğundan üretilir."""
     P = policy
@@ -96,6 +108,7 @@ def faq_entries():
         ["Mevcut müşteriye ikinci bir ürün satıldığında komisyon?",
          f"{P.POLICY_RULES[2]} Örnek: Eğitim Platformu Starter {money(edu)} USD: ilk dönem {money(pct(edu, P.SECOND_PRODUCT_FIRST))} USD, "
          f"sonraki dönemler {money(pct(edu, P.SECOND_PRODUCT_LATER))} USD. İlk ürünün devam komisyonu ayrıca sürer."],
+        ["Aylık başarı primi nasıl hesaplanır?", success_bonus_text()],
         ["WhatsApp API modülleri komisyona dahil mi?", f"Hayır. {WHATSAPP} komisyon dışıdır; hak ediş oluşmaz."],
         ["Ödeme kuruluşu maliyeti ve KDV komisyona dahil mi?", P.POLICY_RULES[5]],
         ["Özel projelerde komisyon nasıl belirlenir?",
@@ -156,15 +169,18 @@ def _commission_lessons():
                 f"{P.POLICY_RULES[2]} Örnek: HR FLOW kullanan müşteri Eğitim Platformu Starter ({money(edu)} USD) alırsa ilk dönem "
                 f"{money(pct(edu, P.SECOND_PRODUCT_FIRST))} USD, sonraki dönemler {money(pct(edu, P.SECOND_PRODUCT_LATER))} USD; HR FLOW’un devam komisyonu ayrıca sürer.",
                 f"{P.POLICY_RULES[3]} {P.POLICY_RULES[4]} {WHATSAPP} komisyon dışıdır.",
+                f"{P.POLICY_RULES[6]} {P.POLICY_RULES[7]}",
             ],
             "steps": ["İşlem türünü belirle (devam, ikinci ürün, yeniden abonelik)", "Dönemi ve tahsilatı doğrula",
                       "CONTROL kuralındaki oranı uygula"],
             "scenario": "Örnek görüşmede: devam eden dönem, ikinci ürün ve yeniden abonelik ayrımı. Aday müşteri sorusuna olgusal ve açık yanıt verir.",
             "questions": [
-                _q(f"İptalden 1 yıl sonra yeniden başlayan {first} aboneliğinin komisyonu nedir?",
-                   (f"%{P.ACQUISITION_FIRST} · {money(pct(s, P.ACQUISITION_FIRST))} USD", f"%{P.EXISTING_CUSTOMER} · 0,00 USD",
-                    f"%{P.RESUBSCRIPTION} · {money(pct(s, P.RESUBSCRIPTION))} USD"), 2,
-                   f"Yeniden abonelikte süre fark etmeksizin %{P.RESUBSCRIPTION}; aynı müşteriye ikinci %{P.ACQUISITION_FIRST} yok."),
+                _q(f"{first} aboneliği 5 Nisan’da sona erdi; müşteri 3 Haziran’da yeniden kazanıldı. İlk tahsilatın komisyonu nedir?",
+                   (f"%{P.RESUBSCRIPTION} · {money(pct(s, P.RESUBSCRIPTION))} USD", f"%{P.EXISTING_CUSTOMER} · 0,00 USD",
+                    f"%{P.REACQUISITION_FIRST} · {money(pct(s, P.REACQUISITION_FIRST))} USD"), 2,
+                   f"Önceki abonelik gerçekten sona ermiş ve müşteri farklı bir takvim ayında yeniden kazanılmış: ilk tahsilat "
+                   f"%{P.REACQUISITION_FIRST}, sonrası %{P.ACQUISITION_LATER}. Aynı ay içinde (ör. 20 Nisan) yeniden abonelik yeni satış "
+                   f"sayılmazdı: %{P.RESUBSCRIPTION}."),
                 _q("HR FLOW müşterisine ikinci ürün olarak Eğitim Platformu Starter satıldı. İlk abonelik döneminin komisyonu nedir?",
                    ("0,00 USD", f"{money(pct(edu, P.SECOND_PRODUCT_FIRST))} USD (%{P.SECOND_PRODUCT_FIRST})",
                     f"{money(pct(edu, P.ACQUISITION_FIRST))} USD (%{P.ACQUISITION_FIRST})"), 1,

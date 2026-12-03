@@ -51,7 +51,7 @@ def _build(out_path):
                                  + [{"key": f"education:{p.name}", "label": f"Eğitim Platformu {p.name} — aylık {p.capacity} katılımcı"}
                                     for p in billing_catalog.EDUCATION]},
         "phone": list(lab.SCRIPTED_PHONE), "objection": lab.SCRIPTED_OBJECTION["high"],
-        "campaign": __import__("control.commission_policy", fromlist=["x"]).campaign_text(),
+        "success_bonus": __import__("control.commission_policy", fromlist=["x"]).success_bonus_plan([])["text"],
         "rates": {"first": __import__("control.commission_policy", fromlist=["x"]).ACQUISITION_FIRST,
                   "second": __import__("control.commission_policy", fromlist=["x"]).SECOND_PRODUCT_FIRST},
         "working_days": lab.WORKING_DAYS_60,
@@ -130,7 +130,7 @@ DEMO_SHIM = r"""<script>
     if(!(Math.abs(num(p.revenue_usd)-revenue)<=1)) errors.push('Toplam satış geliri seçtiğin paketlerin CONTROL fiyatlarıyla tutmuyor.');
     if(!(Math.abs(num(p.commission_usd)-commission)<=1)) errors.push('Beklenen komisyon CONTROL kurallarıyla tutmuyor.');
     if((p.narrative||'').trim().length<150) warnings.push('Uygulama yöntemi en az 150 karakterle açıklanmalı.');
-    return {ok:!errors.length, errors, warnings, campaign:DATA.campaign};
+    return {ok:!errors.length, errors, warnings, success_bonus:DATA.success_bonus};
   }
   const realFetch = window.fetch.bind(window);
   window.fetch = async function(url, options){
@@ -145,7 +145,7 @@ DEMO_SHIM = r"""<script>
         sales_plan:{status: st.plan ? (st.plan.ok?'submitted':'needs_fix') : 'not_started'}, lab:{status: ls.completed?'completed':(ls.done?'started':'not_started'), done:ls.done, total:ls.total}, enabled:true}); }
     if(path.endsWith('/v10/plan/kontrol')) return json(planChecks(body));
     if(path.endsWith('/v10/plan') && method==='POST'){ const r=planChecks(body); st.plan={plan:body, ok:r.ok, version:((st.plan||{}).version||0)+1}; save(st); return json({version:st.plan.version, submitted:true, ...r}); }
-    if(path.endsWith('/v10/plan')) return json({plan: st.plan ? {version:st.plan.version, plan:st.plan.plan, ...planChecks(st.plan.plan)} : null, campaign:DATA.campaign, working_days:DATA.working_days});
+    if(path.endsWith('/v10/plan')) return json({plan: st.plan ? {version:st.plan.version, plan:st.plan.plan, ...planChecks(st.plan.plan)} : null, success_bonus:{text:DATA.success_bonus}, working_days:DATA.working_days});
     if(path.endsWith('/v10/lab')){ const r=labState(st); save(st); return json(r); }
     if(path.endsWith('/v10/lab-telefon/tur')){ const L=st.lab; L.phone.turns.push({role:'candidate', text:body.text});
       const n=L.phone.turns.filter(t=>t.role==='candidate').length; if(n<3) L.phone.turns.push({role:'ai', text:'(Tanıtım sorusu) '+DATA.phone[n], source:'standard'});

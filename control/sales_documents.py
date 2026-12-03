@@ -1,7 +1,8 @@
 """Satış ortaklığı sözleşme şablonu ve temsilci kılavuzunun ticari bölümleri — ERNASA CONTROL'den üretilir.
 
 Belgelerde `<!-- CONTROL:BEGIN ad -->` ve `<!-- CONTROL:END ad -->` arasındaki metin elle düzenlenmez; oranlar,
-matrahlar, paketler ve örnekler control.commission_policy + control.billing_catalog'dan yazılır:
+matrahlar, paketler ve örnekler control.commission_policy + control.billing_catalog'dan, aylık başarı primi
+(Ek-2) control.success_bonus'tan yazılır:
 
     python -m control.sales_documents --write
 
@@ -67,10 +68,26 @@ def guide_rules():
         "  kuruyla tahsilat doğrulandığında kesinleşir. Sonraki kur değişiklikleri tutarı değiştirmez.",
         "- Ödeme: tahsilatı izleyen ayın 1–15'i arasında, TL olarak, CONTROL onayıyla.",
         "- Belirsiz durumlar (indirimli/kısmi dönem, aynı ay içinde birden fazla yükseltme) CONTROL incelemesine alınır.",
+        "- Sona ermiş aboneliği farklı bir ayda yeniden kazandığınızda yeni fırsat ve teklif açın; eski fırsatın ödeme bağlantısıyla",
+        "  yapılan yeniden kazanım otomatik hak ediş oluşturmaz, CONTROL incelemesine gider.",
     ])
 
 
-SECTIONS = {CONTRACT: {"oranlar": contract_rates, "ek-1": contract_annex}, GUIDE: {"kurallar": guide_rules}}
+def success_bonus():
+    """Ek-2 / kılavuz: aylık başarı primi (kilitli tarife ve kurallar CONTROL success_bonus modülünden)."""
+    from . import success_bonus as sb
+    rows = [f"| {a} – {b} | {x} |" if b != "ve üzeri" else f"| {a} ve üzeri | {x} |" for a, b, x in sb.tariff_rows()]
+    return "\n".join(["| Aylık uygun satış matrahı | Başarı primi |", "|---|---:|", *rows, "",
+                      *[f"- {rule}" for rule in sb.RULES],
+                      "- Örnek: Ocak 2027'de 650 USD uygun satış yapan temsilci 162,50 USD normal komisyon ve 25 USD başarı primi kazanır.",
+                      "  Prim Şubat başında CONTROL onayıyla kesinleşir; onay günündeki TCMB USD döviz satış kuru (ör. 42,00) ile 1.050,00 TL",
+                      "  olarak sabitlenir ve 1–15 Şubat arasında ödenir.",
+                      "- Sales Hub'da ay içindeki prim **tahminidir**; yalnız CONTROL onayıyla kesinleşen prim kesinleşmiş kazanç olarak gösterilir.",
+                      "- İade veya kısmi iade sonrası prim yeniden incelenir; fazla ödeme silinmez, sonraki aylara mahsup edilir."])
+
+
+SECTIONS = {CONTRACT: {"oranlar": contract_rates, "ek-1": contract_annex, "ek-2": success_bonus},
+            GUIDE: {"kurallar": guide_rules, "basari-primi": success_bonus}}
 
 
 def render(path):

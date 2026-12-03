@@ -1,7 +1,8 @@
 """CONTROL · Prim kampanyası: "İlk 60 günde KDV hariç 5.000 USD satış → mevcut komisyonlara ek 500 USD prim".
 
 * Tanım (eşik, prim, süre) yalnız control/commission_policy.py'dedir.
-* Kampanya varsayılan KAPALIDIR; yalnız kurucu CONTROL'de onay metniyle etkinleştirir. Kapalıyken hiçbir prim onaylanamaz.
+* KURUCU KARARI 03.12.2026: kampanya KAPALIDIR ve etkinleştirilemez (policy.CAMPAIGN_CLOSED); prim onaylanamaz. Yerine
+  aylık başarı primi (control/success_bonus.py) uygulanır; böylece mükerrer prim ödemesi oluşmaz. Tablo ve geçmiş korunur.
 * Satış tutarı: temsilcinin doğrulanmış (Shopier/banka) tahsilatlarının katalog KDV hariç USD satış fiyatı; KDV dahil
   değildir. İade/iptal incelemesindeki veya geri alınan tahsilatlar sayılmaz. Doğrulanmamış (USD karşılığı bilinmeyen)
   elle girilmiş tahsilatlar eşik hesabına girmez ve ekranda ayrıca belirtilir.
@@ -50,7 +51,7 @@ def state():
         row = c.fetchone()
         c.execute("SELECT * FROM ernasa_campaign_awards WHERE campaign_id=? ORDER BY approved_at", (policy.CAMPAIGN_ID,))
         awards = [dict(r) for r in c.fetchall()]
-    return {"active": bool(row and row["active"]), "changed_at": row["changed_at"] if row else None,
+    return {"active": bool(row and row["active"]) and not policy.CAMPAIGN_CLOSED, "changed_at": row["changed_at"] if row else None,
             "changed_by": row["changed_by"] if row else None,
             "history": json.loads(row["history_json"]) if row else [], "awards": awards}
 
@@ -128,6 +129,8 @@ def eligibility(db, today=None):
 
 def award(db, rep_id, actor_id):
     """Kurucu onayıyla prim kaydı (tek sefer). Kampanya kapalıysa veya eşik karşılanmadıysa reddedilir."""
+    if policy.CAMPAIGN_CLOSED:
+        raise ValueError("Eski 60 günlük kampanya kurucu kararıyla kapalıdır; aylık başarı primiyle mükerrer prim onaylanamaz.")
     data = eligibility(db)
     row = next((r for r in data["rows"] if r["rep_id"] == rep_id), None)
     if not data["active"]:
@@ -150,22 +153,15 @@ def award(db, rep_id, actor_id):
 # --------------------------------------------------------------------------- CONTROL ekranı
 def section(c, db, f):
     data = eligibility(db)
-    status = "ETKİN" if data["active"] else "KAPALI (varsayılan)"
-    out = c.card("Prim kampanyası — ilk 60 gün",
-        f"<p>{c.e(policy.campaign_text())}</p><p>Durum: <strong>{status}</strong>. Prim, komisyon satırlarını değiştirmez; "
-        "kesinleşmiş komisyonlar yeniden hesaplanmaz. Satış tutarı KDV hariç katalog satış fiyatıdır (doğrulanmış tahsilatlar).</p>"
-        + f("campaign_state", '<label>Kampanya<select name="state"><option value="off"' + ("" if data["active"] else " selected")
-            + '>Kapalı</option><option value="on"' + (" selected" if data["active"] else "") + '>Etkin</option></select></label>'
-            '<label>Etkinleştirmek için onay metni: KAMPANYA AÇ<input name="confirm" maxlength="20" autocomplete="off"></label>',
-            "Kampanya durumunu kaydet"))
+    out = c.card("Eski prim kampanyası — ilk 60 gün (kapalı)",
+        f"<p>{c.e(policy.campaign_text())}</p><p>Durum: <strong>KAPALI (kurucu kararı 03.12.2026)</strong>. Aylık başarı primi "
+        "için CONTROL › Başarı primi sekmesini kullanın. Bu ekran yalnız bilgi ve geçmiş içindir.</p>")
     rows = []
     for r in data["rows"]:
         if r["award"]:
             action = f'Onaylandı · {c.e(r["award"]["approved_at"][:10])} · {c.e(r["award"]["bonus_usd"])} USD'
-        elif r["can_award"]:
-            action = f("campaign_award", c.hidden("rep_id", r["rep_id"]), "Primi onayla")
         else:
-            action = "—" if r["threshold_met"] else "Eşik karşılanmadı"
+            action = "Kampanya kapalı"
         rows.append([c.e(r["name"] or r["rep_id"]), c.e(r["start"] or "Başlangıç yok"), c.e(r["end"] or "—"),
                      c.e(r["sales_usd"]) + (f' <small>({r["unverified_collections"]} doğrulanmamış tahsilat hariç)</small>'
                                              if r["unverified_collections"] else ""),
@@ -183,6 +179,8 @@ def command(db, actor, data, sales):
         value = sales.text(data, "state", 3)
         if value not in ("on", "off"):
             sales.fail("Geçersiz durum.", 422)
+        if value == "on" and policy.CAMPAIGN_CLOSED:
+            sales.fail("Eski 60 günlük kampanya kurucu kararıyla (03.12.2026) kapalıdır ve etkinleştirilemez.", 409)
         if value == "on" and str(data.get("confirm", "")).strip().upper() != "KAMPANYA AÇ":
             sales.fail("Kampanyayı etkinleştirmek için onay metnini (KAMPANYA AÇ) yazın.", 422)
         set_active(value == "on", actor.id)

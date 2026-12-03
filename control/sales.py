@@ -278,6 +278,75 @@ def customer_has_history(db, c):
     return row is not None
 
 
+def _month(value):
+    return str(value)[:7]
+
+
+def _record_type(db, sub_id, c, op, won, acquisition, reacquired, prior, commission_fx, collected_on):
+    """Explicit, append-only sale type of a new subscription (used for success bonus eligibility)."""
+    product = (commission_fx or {}).get('product', '')
+    if commission_fx is None:
+        kind = 'manual'
+    elif not won:
+        kind = 'existing'
+    elif op['kind'] == 'upgrade':
+        kind = 'upgrade'
+    elif acquisition:
+        kind = 'acquisition'
+    elif reacquired:
+        kind = 'reacquisition'
+    elif op['kind'] == 'subscription' and (commission_fx or {}).get('prior_paid_periods'):
+        kind = 'resubscription'
+    else:
+        kind = 'second_product'
+    db.execute('SAVEPOINT type_probe')
+    try:
+        db.execute('SELECT 1 FROM sales_subscription_types LIMIT 1').fetchone()
+    except Exception:  # sales-only installation without migration 011: nothing recorded, bonus shows review
+        db.execute('ROLLBACK TO SAVEPOINT type_probe')
+        db.execute('RELEASE SAVEPOINT type_probe')
+        if reacquired:
+            fail('Yeniden kazanım kaydı için migration 011 gerekli; CONTROL incelemesine alındı.')
+        return
+    db.execute('RELEASE SAVEPOINT type_probe')
+    db.execute('INSERT INTO sales_subscription_types VALUES(?,?,?,?,?,?,?)',
+               (sub_id, c['id'], product, kind, _month(collected_on),
+                (commission_fx or {}).get('previous_period_end'), int(datetime.now(timezone.utc).timestamp())))
+
+
+def is_reacquisition(db, c, commission_fx, collected_on):
+    """Genuine re-acquisition of the same product (founder rule 03.12.2026), from verified payment facts only.
+
+    True only if the previous subscription of this product really ended: its last paid period ended before the
+    new period starts and before the collection (no continuous coverage = not an extension), the customer has
+    no other active product, and the end, the new period start and the collection are not in the same calendar
+    month (same-month cancel + re-subscribe is not a new sale). At most one re-acquisition per customer,
+    product and month (also a unique index), so artificial cancellations cannot repeat the acquisition rate."""
+    from datetime import timedelta
+    end, start = commission_fx.get('previous_period_end'), commission_fx.get('period_start')
+    if not commission_fx.get('prior_paid_periods') or not end or not start or commission_fx.get('other_product_active'):
+        return False
+    try:
+        end, start, collected = (date.fromisoformat(str(x)[:10]) for x in (end, start, collected_on))
+    except ValueError:
+        return False
+    if not (end + timedelta(days=1) < start and end < collected):
+        return False
+    if _month(end) in (_month(start), _month(collected)):
+        return False
+    db.execute('SAVEPOINT reacq_probe')
+    try:
+        again = db.execute("SELECT 1 FROM sales_subscription_types WHERE customer_id=? AND product=? AND collected_month=? "
+                           "AND sale_type='reacquisition'",
+                           (c['id'], commission_fx.get('product', ''), _month(collected))).fetchone()
+    except Exception:  # table not installed: no automatic re-acquisition
+        db.execute('ROLLBACK TO SAVEPOINT reacq_probe')
+        db.execute('RELEASE SAVEPOINT reacq_probe')
+        return False
+    db.execute('RELEASE SAVEPOINT reacq_probe')
+    return again is None
+
+
 def _book(db, p, op, c, period, reference, amount, cost, collected_on, verified_by, reason, commission_basis_minor=None,
           commission_fx=None):
     """Shared booking + automatic commission rules (manual CONTROL entry and verified Shopier/bank payment).
@@ -288,7 +357,11 @@ def _book(db, p, op, c, period, reference, amount, cost, collected_on, verified_
     - package upgrade month (kind 'upgrade'): UPGRADE_MONTH of the POSITIVE USD basis difference (new - old package);
       no UPGRADE_LATER in that month; later periods UPGRADE_LATER on the new basis (EK-1 Sürüm 2, 28.11.2026);
     - second product (kind 'addon'): SECOND_PRODUCT_FIRST in its first period, later SECOND_PRODUCT_LATER;
-    - re-subscription (kind 'subscription' with earlier history): RESUBSCRIPTION;
+    - re-subscription (founder rule 03.12.2026): a genuine re-acquisition - the previous subscription of the same
+      product really ended (no continuous coverage, no other active product) and the customer was re-won in a
+      different calendar month (Europe/Istanbul) - earns REACQUISITION_FIRST on its first collection, later
+      ACQUISITION_LATER. Same-month cancel + re-subscribe or an extension of an active subscription is not a new
+      sale: RESUBSCRIPTION. Only verified payments carry the period facts; manual entries use RESUBSCRIPTION;
     - existing (not won) customer: EXISTING_CUSTOMER. Projects: manual CONTROL decision.
     Commissions already booked are stored rows/snapshots and are never recalculated.
     With commission_fx (verified payments) the commission is USD-based, rounded to cents, and fixed in
@@ -304,10 +377,15 @@ def _book(db, p, op, c, period, reference, amount, cost, collected_on, verified_
                 fail('İlk tahsilat dönemi 1 olmalı.')
             prior = customer_has_history(db, c) or bool(commission_fx and commission_fx.get('prior_paid_periods'))
             acquisition = won and op['kind'] == 'subscription' and not prior
+            reacquired = (won and op['kind'] == 'subscription' and prior and commission_fx is not None
+                          and is_reacquisition(db, c, commission_fx, collected_on))
             sub_id = uid()
             db.execute('INSERT INTO sales_subscriptions VALUES(?,?,?,?)', (sub_id, op['id'], c['id'], int(acquisition)))
+            _record_type(db, sub_id, c, op, won, acquisition, reacquired, prior, commission_fx, collected_on)
             if acquisition:
                 rate = policy.ACQUISITION_FIRST
+            elif reacquired:
+                rate = policy.REACQUISITION_FIRST
             elif not won:
                 rate = policy.EXISTING_CUSTOMER
             elif op['kind'] == 'upgrade':
@@ -323,6 +401,9 @@ def _book(db, p, op, c, period, reference, amount, cost, collected_on, verified_
             last = db.execute('SELECT MAX(period) FROM sales_collections WHERE subscription_id=?', (sub_id,)).fetchone()[0]
             if period != last+1:
                 fail('Tahsilat dönemi mükerrer veya sırasız.')
+            if won and op['kind'] == 'subscription' and commission_fx is not None and is_reacquisition(db, c, commission_fx, collected_on):
+                # A really ended subscription re-won in another month is a new sale, not period N+1 of the old one.
+                fail('Sona ermiş abonelik farklı bir ayda yeniden kazanıldı: yeni fırsat ve teklifle satılmalı; CONTROL incelemesine alındı.')
             if not won:
                 rate = policy.EXISTING_CUSTOMER
             else:
@@ -485,11 +566,66 @@ def reverse(db, actor, data):
     return {'id': row['id']}
 
 
+def partial_refund(db, actor, data):
+    """CONTROL: record a partial refund (KDV hariç net) of a verified collection. Commission (TL and USD) and the
+    success bonus basis are reduced proportionally to the really collected amount; nothing is deleted or
+    rewritten (append-only rows). A full refund keeps using hold + reverse."""
+    from decimal import Decimal, ROUND_HALF_UP
+    admin(actor)
+    target, reason = text(data, 'collection_id', 32), text(data, 'reason', 4000)
+    col = db.execute('SELECT * FROM sales_collections WHERE id=?', (target,)).fetchone()
+    if col is None or col['held']:
+        fail('Aktif ve doğrulanmış tahsilat gerekli (iade incelemesindeki tahsilat için tam ters kayıt kullanılır).')
+    m = db.execute('SELECT * FROM sales_commissions WHERE collection_id=?', (target,)).fetchone()
+    if m is None or m['status'] == 'reversed':
+        fail('Komisyonu olan aktif tahsilat gerekli.')
+    refunded = integer(data, 'refunded_minor', 1, int(col['net_minor']))
+    prev = db.execute('SELECT COALESCE(SUM(refunded_minor),0), COALESCE(SUM(commission_reduction_minor),0), COUNT(*) '
+                      'FROM sales_collection_refunds WHERE collection_id=?', (target,)).fetchone()
+    done, done_minor, seq = int(prev[0]), int(prev[1]), int(prev[2]) + 1
+    net = int(col['net_minor'])
+    total = done + refunded
+    if total >= net:
+        fail('Tam iade için tahsilatı iade incelemesine alıp tam ters kayıt oluşturun.')
+    reduce_minor = (int(m['amount_minor']) * total + net // 2) // net - done_minor
+    fx = db.execute('SELECT basis_usd, commission_usd FROM sales_commission_fx WHERE commission_id=?', (m['id'],)).fetchone() \
+        if _table(db, 'sales_commission_fx') else None
+    basis_red = usd_red = None
+    if fx is not None:
+        cent = Decimal('0.01')
+        sums = db.execute('SELECT COALESCE(SUM(basis_reduction_usd),0), COALESCE(SUM(commission_reduction_usd),0) '
+                          'FROM sales_collection_refunds WHERE collection_id=?', (target,)).fetchone()
+        share = Decimal(total) / Decimal(net)
+        basis_red = (Decimal(str(fx['basis_usd'])) * share).quantize(cent, ROUND_HALF_UP) - Decimal(str(sums[0]))
+        usd_red = (Decimal(str(fx['commission_usd'])) * share).quantize(cent, ROUND_HALF_UP) - Decimal(str(sums[1]))
+    rid = uid()
+    db.execute('INSERT INTO sales_collection_refunds VALUES(?,?,?,?,?,?,?,?,?,?)',
+               (rid, target, seq, refunded, None if basis_red is None else str(basis_red), reduce_minor,
+                None if usd_red is None else str(usd_red), reason, str(actor.id), stamp()))
+    audit(db, actor, 'partial_refund', target,
+          f'refunded_minor={refunded}; total_refunded_minor={total}; commission_reduction_minor={reduce_minor}; '
+          f'basis_reduction_usd={basis_red}; commission_status={m["status"]}; {reason}')
+    return {'id': rid, 'commission_reduction_minor': reduce_minor,
+            'recover_from_paid': m['status'] == 'paid'}
+
+
+def _table(db, name):
+    db.execute('SAVEPOINT table_probe')
+    try:
+        db.execute(f'SELECT 1 FROM {name} LIMIT 1').fetchone()
+        ok = True
+    except Exception:
+        db.execute('ROLLBACK TO SAVEPOINT table_probe')
+        ok = False
+    db.execute('RELEASE SAVEPOINT table_probe')
+    return ok
+
+
 COMMANDS = {'customer': customer, 'resolve_claim': resolve_claim, 'classify': classify,
             'opportunity': opportunity, 'activity': activity, 'proposal': proposal,
             'submit': submit, 'decide': decide, 'collection': collection,
             'project_commission': project_commission, 'commission_action': commission_action,
-            'hold': hold, 'reverse': reverse}
+            'hold': hold, 'reverse': reverse, 'partial_refund': partial_refund}
 
 
 def snapshot(db, actor):
