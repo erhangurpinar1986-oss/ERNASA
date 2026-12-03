@@ -173,6 +173,17 @@ async def lifespan(_app):
         print("ERNASA_EMAIL_PROVIDER_DIAGNOSTIC probe_unavailable",flush=True)
     stop = asyncio.Event()
     selftest = None
+    if os.getenv("ERNASA_ACADEMY_AI_SELFTEST") in ("synthetic-v10-free-20261203", "synthetic-v10-20261202"):
+        # Akademi V10 (adaylara kapalı): gerçek OpenAI + Türkçe döküm doğrulaması YALNIZ sentetik veriyle.
+        import academy_v10_selftest
+
+        async def _academy_v10_selftest():
+            try:
+                result = await asyncio.to_thread(academy_v10_selftest.run)
+            except Exception as error:
+                result = {"error": type(error).__name__}
+            print("ERNASA_ACADEMY_V10_SELFTEST " + json.dumps(result, ensure_ascii=True, sort_keys=True), flush=True)
+        selftest = asyncio.create_task(_academy_v10_selftest())
     if os.getenv("ERNASA_ACADEMY_AI_SELFTEST") == "synthetic-20261202":
         # Akademi V9 canlıya geçiş: gerçek AI servislerinin SENTETİK veriyle tek seferlik doğrulaması
         # (veritabanına yazmaz, e-posta göndermez; açılışı bekletmez).
@@ -216,6 +227,10 @@ app.include_router(academy_audio.router)
 app.include_router(academy_assignments.router)
 app.include_router(academy_video.router)
 app.include_router(academy_results.router)
+import academy_v10  # noqa: E402  V10: bayrak kapalıyken uç noktalar 404 döner
+import academy_v10_lab
+app.include_router(academy_v10_lab.router)  # /v10/lab ve /v10/plan, genel /v10/{kind} yolundan önce
+app.include_router(academy_v10.router)
 
 
 @app.exception_handler(AIBusyError)

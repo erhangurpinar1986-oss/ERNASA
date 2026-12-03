@@ -45,12 +45,23 @@ def gross_with_vat_usd(monthly_usd):
     return (Decimal(monthly_usd) * (1 + VAT_RATE)).quantize(Decimal("0.01"), rounding=ROUND_HALF_UP)
 
 
+# Kurucu kararı 02.12.2026 · ERNASA Eğitim Platformu. Komisyon matrahı 75 / 150 / 300 / 500 USD; satış fiyatı aynı kuralla
+# matrah × (1 + %8,99 ödeme maliyeti), KDV ayrıca. Plan(ad, KDV hariç aylık USD, aylık eğitim katılımcısı, matrah)
 EDUCATION = (
-    Plan("Starter", Decimal("75"), 10),
-    Plan("Growth", Decimal("150"), 50),
-    Plan("Business", Decimal("300"), 100),
-    Plan("PRO", Decimal("500"), 250),
+    Plan("Starter", Decimal("81.74"), 10, commission_usd=Decimal("75")),
+    Plan("Growth", Decimal("163.49"), 50, commission_usd=Decimal("150")),
+    Plan("Business", Decimal("326.97"), 100, commission_usd=Decimal("300")),
+    Plan("PRO", Decimal("544.95"), 250, commission_usd=Decimal("500")),
 )
+# Önceki eğitim fiyatları (ödeme maliyeti eklenmeden). YALNIZCA mevcut tekliflerin/sözleşmelerin paketini ve komisyon
+# matrahını tanımak için; yeni teklifte kullanılmaz. Mevcut müşterinin sözleşmesel fiyatı ve kazanılmış haklar değişmez.
+EDUCATION_PREVIOUS = (
+    Plan("Starter", Decimal("75"), 10, commission_usd=Decimal("75")),
+    Plan("Growth", Decimal("150"), 50, commission_usd=Decimal("150")),
+    Plan("Business", Decimal("300"), 100, commission_usd=Decimal("300")),
+    Plan("PRO", Decimal("500"), 250, commission_usd=Decimal("500")),
+)
+CATALOGS = {"hr_flow": (HR_FLOW, HR_FLOW_PREVIOUS), "education": (EDUCATION, EDUCATION_PREVIOUS)}
 
 
 @dataclass(frozen=True)
@@ -73,19 +84,22 @@ def quote_amounts(plan: Plan, usd_try: Decimal, vat_rate: Decimal) -> QuoteAmoun
     return QuoteAmounts(net, vat, net + vat)
 
 
-def _matching_hr_plan(plan_name, monthly_usd):
+def _matching_plan(product, plan_name, monthly_usd):
     """Teklifteki (paket, fiyat) çifti güncel veya önceki katalog sürümüyle birebir eşleşirse o paket."""
+    current, previous = CATALOGS.get(product, ((), ()))
     price = Decimal(str(monthly_usd))
-    return next((p for p in HR_FLOW + HR_FLOW_PREVIOUS if p.name == plan_name and p.monthly_usd == price), None)
+    return next((p for p in current + previous if p.name == plan_name and p.monthly_usd == price), None)
+
+
+def _matching_hr_plan(plan_name, monthly_usd):
+    return _matching_plan("hr_flow", plan_name, monthly_usd)
 
 
 def commission_basis_for_quote(quote):
-    """Preserve historical quote pricing; exclude the approved payment allowance on new HR quotes."""
+    """Geçmiş teklif fiyatı korunur; yeni tekliflerde fiyata dahil ödeme maliyeti komisyon matrahından çıkarılır."""
     net = int(quote["net_minor"])
-    if quote["product"] != "hr_flow":
-        return net
-    plan = _matching_hr_plan(quote["plan_name"], quote["monthly_usd"])
-    if plan is None:
+    plan = _matching_plan(quote["product"], quote["plan_name"], quote["monthly_usd"])
+    if plan is None or plan.commission_usd is None:
         return net
     basis = (plan.commission_usd * Decimal(str(quote["exchange_rate"])) * 100).quantize(Decimal(1), rounding=ROUND_HALF_UP)
     return min(net, int(basis))
@@ -106,15 +120,9 @@ def fixed_try_minor(amount_usd: Decimal, fx_rate: Decimal) -> int:
 
 def commission_basis_usd(product, plan_name, monthly_usd):
     """Approved USD commission basis from the central catalog; None if the quote does not match
-    a current catalog price (historical quotes keep their TRY rules)."""
-    if product == "hr_flow":
-        plan = _matching_hr_plan(plan_name, monthly_usd)
-        return plan.commission_usd if plan else None
-    plans = EDUCATION if product == "education" else ()
-    plan = next((p for p in plans if p.name == plan_name), None)
-    if plan is None or Decimal(str(monthly_usd)) != plan.monthly_usd:
-        return None
-    return plan.monthly_usd
+    a current or previous catalog price (historical quotes keep their TRY rules)."""
+    plan = _matching_plan(product, plan_name, monthly_usd)
+    return plan.commission_usd if plan else None
 
 
 def commission_fx_for_quote(quote):

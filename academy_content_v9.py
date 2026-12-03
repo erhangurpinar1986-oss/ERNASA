@@ -51,7 +51,8 @@ def catalog():
                      "basis_usd": str(p.commission_usd), "capacity": p.capacity, "positions": p.positions,
                      "hr_users": p.hr_users} for p in HR_FLOW],
         "education": [{"code": p.name, "name": p.name, "monthly_usd": str(p.monthly_usd),
-                       "basis_usd": str(p.monthly_usd), "capacity": p.capacity} for p in EDUCATION],
+                       "gross_usd": str(catalog_source.gross_with_vat_usd(p.monthly_usd)),
+                       "basis_usd": str(p.commission_usd), "capacity": p.capacity} for p in EDUCATION],
         "rules": [dict(r) for r in policy.SIMULATION], "rule_text": rule_text(),
         "policy_rules": list(policy.POLICY_RULES), "faq": faq_entries(),
     }
@@ -65,6 +66,15 @@ def package_text():
                      for p in HR_FLOW)
     return (f"HR FLOW + ATS paketleri — {rows}. Satış fiyatlarına %{cost} ödeme maliyeti dahildir; KDV %{vat} ayrıca "
             "uygulanır. Ödeme kuruluşu/banka maliyeti ve KDV komisyon matrahına dahil değildir.")
+
+
+def education_text():
+    cost = policy.pct_text(catalog_source.PAYMENT_COST_RATE)
+    vat = policy.pct_text(catalog_source.VAT_RATE)
+    rows = "; ".join(f"{p.name}: aylık {p.capacity} eğitim katılımcısı, komisyon matrahı {money(p.commission_usd)} USD, "
+                     f"KDV hariç satış {money(p.monthly_usd)} USD" for p in EDUCATION)
+    return (f"ERNASA Eğitim Platformu paketleri — {rows}. Satış fiyatlarına %{cost} ödeme maliyeti dahildir; KDV %{vat} "
+            "ayrıca uygulanır. Ödeme kuruluşu/banka maliyeti ve KDV komisyon matrahına dahil değildir.")
 
 
 def success_bonus_text():
@@ -87,6 +97,7 @@ def faq_entries():
     edu = _basis("Starter", "education")
     return [
         ["HR FLOW + ATS paketleri ve fiyatları nelerdir?", package_text()],
+        ["ERNASA Eğitim Platformu paketleri ve fiyatları nelerdir?", education_text()],
         ["Yeni müşteri aboneliği için komisyon?",
          f"{P.POLICY_RULES[0]} Örnek: {first} {money(s)} × %{P.ACQUISITION_FIRST} = {money(pct(s, P.ACQUISITION_FIRST))} USD; "
          f"sonraki dönem {money(pct(s, P.ACQUISITION_LATER))} USD. TL hak ediş satıştaki TCMB kuruyla sabitlenir."],

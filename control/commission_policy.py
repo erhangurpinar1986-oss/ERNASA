@@ -27,6 +27,14 @@ REACQUISITION_FIRST = 25    # kurucu kuralı 03.12.2026: önceki abonelik gerçe
 RESUBSCRIPTION = 5          # aynı takvim ayında iptal-yeniden abonelik, aktif aboneliğin uzatılması, kesintisiz devam
 EXISTING_CUSTOMER = 0       # temsilcinin kazandırmadığı (mevcut) müşteri
 EXCLUDED_MODULES = ("WhatsApp API modülleri",)
+
+# Prim kampanyası (kurucu talimatı 03.12.2026). Tanım burada; ETKİNLEŞTİRME yalnız CONTROL'de kurucu onayıyla
+# (control/campaigns.py). Satış tutarı KDV hariç USD satış fiyatıdır (doğrulanmış tahsilatlar); KDV dahil değildir.
+CAMPAIGN_ID = "ilk-60-gun-5000"
+CAMPAIGN_WINDOW_DAYS = 60
+CAMPAIGN_THRESHOLD_USD = Decimal("5000")
+CAMPAIGN_BONUS_USD = Decimal("500")
+CAMPAIGN_CLOSED = True      # kurucu kararı 03.12.2026: eski 60 günlük kampanya kapalı; yerine aylık başarı primi
 EXAMPLE_FX = Decimal("50.77")   # eğitim örneklerindeki temsilî TCMB satış kuru (kesin hak ediş değildir)
 
 
@@ -139,8 +147,7 @@ def plan(name, product="hr_flow"):
 
 
 def basis_usd(name, product="hr_flow"):
-    p = plan(name, product)
-    return p.commission_usd if product == "hr_flow" else p.monthly_usd
+    return plan(name, product).commission_usd
 
 
 def upgrade_examples():
@@ -172,6 +179,40 @@ def calculation_examples(fx=EXAMPLE_FX):
         value = commission_usd(basis, rate)
         out.append((label, f"{usd(basis)} × {pct(rate)} = {usd(value)}", f"{tr_money(fx)} TL", try_text(fixed_try_minor(value, fx))))
     return out
+
+
+def campaign_text():
+    return (f"Eski {CAMPAIGN_WINDOW_DAYS} günlük kampanya ({usd(CAMPAIGN_THRESHOLD_USD)} satış → {usd(CAMPAIGN_BONUS_USD)} prim) "
+            "kurucu kararıyla (03.12.2026) kapalıdır ve etkinleştirilemez; aylık başarı primiyle mükerrer ödeme yapılmaz.")
+
+
+def success_bonus_plan(rows):
+    """60 günlük plan için aylık başarı primi tahmini (CONTROL success_bonus kademeleri). Uygun matrah: planlanan ilk ürün
+    ve ikinci ürün satışlarının komisyon matrahı (KDV hariç USD); 60 gün = 2 takvim ayı varsayımıyla aylık ortalama."""
+    from . import success_bonus as sb
+    basis = sum((Decimal(r["basis_usd"]) * int(r["count"]) for r in rows), Decimal("0"))
+    monthly = (basis / 2).quantize(Decimal("0.01"))
+    t = sb.tier(monthly)
+    return {"text": "Aylık başarı primi: " + " ".join(sb.RULES[:4]) + " " + campaign_text(),
+            "plan_basis_usd": str(basis), "monthly_average_basis_usd": str(monthly), "monthly_bonus_usd": str(t["bonus"]),
+            "estimate_60_days_usd": str(t["bonus"] * 2), "effective_month": sb.EFFECTIVE_MONTH}
+
+
+def plan_expectation(sales):
+    """60 günlük plan için CONTROL hesabı. sales: [(ürün, paket, adet, 'first'|'second')].
+    Gelir = KDV hariç ilk aylık satış fiyatı; komisyon = ilk ürün ilk dönem ACQUISITION_FIRST, ikinci ürün
+    SECOND_PRODUCT_FIRST (her ikisi de komisyon matrahı üzerinden). Döner: (gelir USD, komisyon USD, satır ayrıntısı)."""
+    revenue, commission, rows = Decimal("0"), Decimal("0"), []
+    for product, name, count, mode in sales:
+        p = plan(name, product)
+        rate = SECOND_PRODUCT_FIRST if mode == "second" else ACQUISITION_FIRST
+        line_rev = p.monthly_usd * count
+        line_com = commission_usd(p.commission_usd, rate) * count
+        revenue += line_rev
+        commission += line_com
+        rows.append({"product": product, "plan": name, "count": count, "mode": mode, "price_usd": str(p.monthly_usd),
+                     "basis_usd": str(p.commission_usd), "rate": rate, "revenue_usd": str(line_rev), "commission_usd": str(line_com)})
+    return revenue, commission, rows
 
 
 def catalog_bases_text():

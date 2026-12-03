@@ -35,7 +35,7 @@ FOUNDER_TABS = (
     ('accounts','Temsilciler'), ('claims','Sahiplik incelemeleri'),
     ('customers','Müşteriler'), ('opportunities','Satış fırsatları'),
     ('proposals','Teklif kararları'), ('tasks','Görevler'),
-    ('bonus','Başarı primi'),
+    ('bonus','Başarı primi'), ('campaign','Eski prim kampanyası (kapalı)'), ('ai','AI Yönetimi'),
     ('finance','Tahsilat ve komisyon'), ('payments','Online ödemeler'), ('catalog','Ürünler ve fiyatlar'), ('audit','Denetim kayıtları'),
 )
 
@@ -188,6 +188,12 @@ def commands(c, db, actor, data):
         db.execute('DELETE FROM sales_sessions WHERE account_id=?', (actor.id,))
         sales.audit(db, actor, 'password_changed', actor.id)
         return {'detail': 'Parola değişti. Yeniden giriş yapın.'}
+    if action in ('campaign_state', 'campaign_award'):
+        from . import campaigns
+        return campaigns.command(db, actor, data, sales)
+    if action in ('ai_settings', 'ai_test', 'ai_v10'):
+        from . import ai_admin
+        return ai_admin.command(db, actor, data, sales)
     if action.startswith('bonus_'):
         from . import success_bonus
         if action not in success_bonus.COMMANDS:
@@ -944,7 +950,8 @@ def content(c, db, identity, tab, ref=None):
                 for r in prices
             ]
             education_rows = [
-                [plan.name, cr.usd(plan.monthly_usd), str(plan.capacity)] for plan in EDUCATION
+                [plan.name, cr.usd(plan.monthly_usd), cr.usd(plan.commission_usd), cr.usd(gross_with_vat_usd(plan.monthly_usd)),
+                 str(plan.capacity)] for plan in EDUCATION
             ]
             out += c.card('ERNASA HR FLOW + ATS', '<p>ATS ve AI mülakat tek ürün; bir aday süreci bir işlem hakkıdır. Tablodaki bütün tutarlar <strong>Amerikan doları (USD)</strong> cinsindendir. '
                           f'KDV hariç satış fiyatına %{policy.pct_text(PAYMENT_COST_RATE)} ödeme maliyeti dahildir; KDV %{policy.pct_text(VAT_RATE)} ayrıca uygulanır. '
@@ -966,9 +973,17 @@ def content(c, db, identity, tab, ref=None):
                 + c.table(('Yükseltme',f'Yükseltme ayı · matrah farkı × %{policy.UPGRADE_MONTH} (USD)',f'Sonraki dönem · yeni paket × %{policy.UPGRADE_LATER} (USD)'),
                           [[f'{a} → {b}', cr.usd(m), cr.usd(l)] for a, b, m, l in cr.upgrade_examples()]))
             out += c.card('ERNASA Eğitim Platformu', '<p>Ayrı abonelik. Eğitim atama, ilerleme takibi, bilgi ölçme ve izinli sesli/görüntülü sunum. AI eğitim raporu geliştirme ve kabul testi sonrasında sunulur. '
-                          f'HR FLOW kullanan müşteriye satıldığında ikinci üründür: {policy.second_product_text()} komisyon (komisyon matrahı aylık USD fiyatıdır).</p>'+c.table(('Paket','Aylık fiyat (USD)','Aylık eğitim katılımcısı'),education_rows))
+                          f'HR FLOW kullanan müşteriye satıldığında ikinci üründür: {policy.second_product_text()} komisyon. '
+                          f'KDV hariç satış fiyatına %{policy.pct_text(PAYMENT_COST_RATE)} ödeme maliyeti dahildir; KDV %{policy.pct_text(VAT_RATE)} ayrıca uygulanır. Komisyon matrahına ödeme maliyeti ve KDV dahil değildir.</p>'
+                          +c.table(('Paket','KDV hariç satış (USD)','Komisyon matrahı (USD)','KDV dahil fiyat (USD)','Aylık eğitim katılımcısı'),education_rows))
             out += c.card('Kuruma özel eğitim içeriği', c.table(('Hizmet','Konu başına (TL)'),[['Hazır dokümandan eğitim','750'],['Özgün eğitim ve sınav','1.750'],['İleri teknik / mesleki eğitim','3.500'],['Özel video / animasyon','Özel teklif']]))
             out += c.card('Fiyat koşulları','<p>Fiyatlar KDV hariçtir. Türkiye sözleşme, fatura ve tahsilatları TL ile yapılır. Sabit kur kampanyası yoktur. Güncel kur ve TL tutarı resmi teklif aşamasında CONTROL tarafından doğrulanır. Liste fiyatı resmi teklif değildir; indirim ve teklif onayı CONTROL yetkisindedir.</p>')
+        if section == 'campaign' and actor.founder:
+            from . import campaigns
+            out += campaigns.section(c, db, f)
+        if section == 'ai' and actor.founder:
+            from . import ai_admin
+            out += ai_admin.section(c, f)
         if section == 'resources':
             from . import commission_report as cr
             from . import commission_policy as policy

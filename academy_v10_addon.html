@@ -1,0 +1,310 @@
+<button class="nav" data-screen="v10"><span class="navicon">✦</span>Satış yeterliliği (V10)</button>
+<!--V10:SCREEN-->
+<section class="screen" id="v10Screen"><div class="hero"><div><div class="eyebrow">UYGULAMALI SATIŞ YETERLİLİĞİ</div><h1>Müşteri kazanma ve satış yeterliliği</h1><p>Dört zorunlu faaliyet: kişiye özel yetkinlik doğrulaması, müşteri kazanma laboratuvarı, AI müşteri görüşmeleri ve 60 günlük satış faaliyet planı. Bunlar, dersler, sınav ve sunum tamamlanmadan eğitim sonuçlandırılamaz. Bütün müşteri senaryoları sentetiktir; gerçek kişilere mesaj gönderilmez. Sonuçlar karar desteğidir; nihai karar ERNASA yönetimine aittir.</p></div><div class="stat" style="color:#16496a"><b id="v10Done">0/4</b><small>Tamamlanan</small></div></div>
+<div class="card" id="v10ConsentCard"><h2>Cevap biçimi ve izin</h2>
+<p>Sesli cevap verirsen kaydın ERNASA eğitim sunucusuna yüklenir, Türkçe konuşma dökümüne çevrilir ve yalnızca yetkili İK personeli tarafından incelenir; kayıt 30 gün sonra silinir. Yapay zekâ yalnızca konuşma dökümündeki mesleki içeriği değerlendirir; aksan, ses tonu, yüz ifadesi veya görünüş değerlendirilmez.</p>
+<fieldset style="border:0;padding:0;margin:10px 0"><legend class="label">Cevap biçimi (doğrulama ve müşteri görüşmeleri)</legend>
+<label style="margin-right:18px"><input type="radio" name="v10Mode" value="voice" checked> Sesli (mikrofon)</label>
+<label><input type="radio" name="v10Mode" value="text"> Yazılı (eşdeğer alternatif)</label></fieldset>
+<label style="display:block;margin:10px 0"><input type="checkbox" id="v10Consent"> Sesli cevaplarımın kaydedilmesini, konuşma dökümüne çevrilmesini ve yetkili İK personeli tarafından incelenmesini onaylıyorum.</label>
+<p class="notice" id="v10Voice" role="status"></p></div>
+<div class="card" id="v10VerificationCard" data-kind="verification"><h2>1. Kişiye özel yetkinlik doğrulaması</h2>
+<p class="muted">Mülakat cevaplarına ve Akademi sonuçlarına dayanan 5 ana soru: ürün bilgisi, ticari kurallar, itiraz yönetimi, satış etiği ve ticari hedef. Cevabına göre en fazla 2 kısa takip sorusu gelebilir. Herkes aynı 5 alanda, aynı ölçütle değerlendirilir.</p>
+<div class="v10-status notice" role="status">Durum yükleniyor…</div><div class="v10-log" aria-live="polite"></div><div class="v10-controls"></div></div>
+<div class="card" id="v10LabCard"><h2>2. Müşteri kazanma laboratuvarı (12 aşama)</h2>
+<p class="muted">Sentetik bir pazarda hedef müşteriyi bul, karar vericiye ulaş, görüşmeyi demo ve teklife taşı, itirazı yönet ve satışı sonuçlandır. Her aşama ayrı değerlendirilir; hataların açıklanır. Bir aşamayı en fazla 3 kez deneyebilirsin; bütün denemeler İK raporuna işlenir. Hiçbir mesaj gerçek kişilere gönderilmez.</p>
+<div class="notice" id="v10LabStatus" role="status">Durum yükleniyor…</div><div id="v10Lab"></div></div>
+<div class="card" id="v10CustomerCard" data-kind="customer"><h2>3. AI müşteri görüşmeleri (8 müşteri, yaklaşık 25–40 dakika)</h2>
+<p class="muted">Yapay zekâ sırayla sekiz farklı sentetik firmadaki müşteriyi canlandırır. Müşterinin beklentileri ve itirazları önceden açıklanmaz; cevaplarına göre yeni sorular gelir ve ikna düzeyi değişir. Her görüşme satın alma, teklif talebi, demo talebi veya retle sonuçlanır. Fiyat, paket ve komisyon bilgisi yalnızca ERNASA CONTROL kurallarına göre verilmelidir.</p>
+<div class="v10-status notice" role="status">Durum yükleniyor…</div><div class="v10-log" aria-live="polite"></div><div class="v10-controls"></div></div>
+<div class="card" id="v10PlanCard"><h2>4. 60 günlük satış faaliyet planı</h2>
+<p class="muted">Hedeflerini kendin belirle. Sistem, hesaplarını CONTROL fiyatları ve komisyon kurallarıyla, hedeflerinin iç tutarlılığını da huni mantığıyla kontrol eder. 60 gün ≈ 42 iş günü. Gelir = satılan paketlerin KDV hariç ilk aylık satış fiyatı; komisyon = komisyon matrahı × oran (yeni müşterinin ilk ürünü veya aynı müşteriye ikinci ürün).</p>
+<ul id="v10PlanRules" class="muted"></ul>
+<p class="notice" id="v10Campaign"></p>
+<div class="grid2" id="v10PlanNumbers"></div>
+<h3 style="margin-top:14px">Satılacak ürün ve paketler (adet)</h3><div id="v10PlanPackages"></div>
+<div class="grid2"><label>Toplam satış geliri (KDV hariç, USD)<input id="v10PlanRevenue" inputmode="decimal" placeholder="0,00"></label>
+<label>Beklenen komisyon kazancı (USD)<input id="v10PlanCommission" inputmode="decimal" placeholder="0,00"></label></div>
+<label>Uygulama yöntemi: kanallar, haftalık takvim, takip yöntemi<textarea id="v10PlanText" maxlength="4000"></textarea></label>
+<div class="buttons"><button class="btn" id="v10PlanCheck" type="button">Hesapları kontrol et</button><button class="btn primary" id="v10PlanSend" type="button">Planı İK'ya gönder</button></div>
+<div class="notice" id="v10PlanStatus" role="status">Henüz gönderilmedi.</div></div>
+</section>
+<!--V10:SCRIPT-->
+<style>
+#v10Screen .v10-log{max-height:420px;overflow:auto;margin:10px 0;display:flex;flex-direction:column;gap:8px}
+#v10Screen .v10-msg{padding:10px 12px;border-radius:12px;line-height:1.55;max-width:92%}
+#v10Screen .v10-msg.ai{background:#eef5fa;border:1px solid #cfe0ec;align-self:flex-start}
+#v10Screen .v10-msg.candidate{background:#e9f7ef;border:1px solid #c8e8d5;align-self:flex-end}
+#v10Screen .v10-msg small{display:block;font-weight:800;color:#16496a;margin-bottom:3px}
+#v10Screen .v10-controls textarea,#v10Screen .v10-stage-form textarea{min-height:110px;width:100%}
+#v10Screen .v10-stage{border:1px solid #d7e3ec;border-radius:12px;padding:10px 12px;margin:8px 0}
+#v10Screen .v10-stage summary{font-weight:800;cursor:pointer}
+#v10Screen .v10-stage.locked summary{color:#7a8794}
+#v10Screen .v10-cards{display:grid;grid-template-columns:repeat(auto-fit,minmax(240px,1fr));gap:8px;margin:8px 0}
+#v10Screen .v10-pick{display:block;border:1px solid #d7e3ec;border-radius:10px;padding:8px}
+#v10Screen li.ok{color:#1f6b3a}#v10Screen li.bad{color:#9b2c2c}
+#v10Screen .v10-stage-form select,#v10Screen .v10-stage-form input{max-width:100%}
+#v10Screen .v10-rec{display:inline-flex;align-items:center;gap:8px}
+@media (max-width:700px){#v10Screen .v10-msg{max-width:100%}}
+</style>
+<script>
+(function(){
+  /* ERNASA Akademi V10 · yetkinlik doğrulaması, tur bazlı sesli AI müşteri görüşmesi ve satış planı.
+     Her tur sunucuya yazılır; bağlantı koparsa durum sunucudan geri yüklenir. Gönderilemeyen ses kaydı
+     IndexedDB'de tutulur ve aynı istek kimliğiyle yeniden gönderilir (sunucu mükerrer kaydı engeller). */
+  const ctx = window.ERNASA_V9_CONTEXT || window.ERNASA_V10_OFFLINE_DEMO;  /* demo değişkeni yalnız çevrimdışı tanıtım dosyasında tanımlıdır */
+  if(!ctx || !ctx.token || !ctx.v10) return;
+  const base = '/api/egitim/'+encodeURIComponent(ctx.token)+'/v10';
+  const $id = id => document.getElementById(id);
+  const originalShow = show;
+  show = function(screen){ originalShow.apply(this, arguments); if(screen==='v10'){ $id('screenTitle').textContent='Satış yeterliliği (V10)'; refreshAll(); } };
+  const hasTurkishVoice = () => ('speechSynthesis' in window) && speechSynthesis.getVoices().some(v=>v.lang && v.lang.toLowerCase().startsWith('tr'));
+  if('speechSynthesis' in window) speechSynthesis.onvoiceschanged = updateVoiceNote;
+  function updateVoiceNote(){
+    $id('v10Voice').textContent = hasTurkishVoice() ? 'Sorular tarayıcının Türkçe sesiyle okunur; metin de ekranda görünür.'
+      : 'Tarayıcında Türkçe ses bulunamadı; soruları ekrandan okuyabilirsin (sunucu seslendirmesi yalnız kurum açtıysa çalışır).';
+  }
+  updateVoiceNote();
+  const mode = () => (document.querySelector('input[name="v10Mode"]:checked')||{}).value || 'voice';
+  function eventId(){ try{ if(crypto.randomUUID) return crypto.randomUUID().replace(/-/g,''); }catch(e){} return Math.random().toString(36).slice(2)+Date.now().toString(36); }
+  async function call(path, options){
+    const response = await fetch(base+path, {credentials:'same-origin', cache:'no-store', ...(options||{})});
+    const data = await response.json().catch(()=>({}));
+    if(!response.ok){ const e = Error(typeof data.detail==='string'?data.detail:'HTTP '+response.status); e.status=response.status; throw e; }
+    return data;
+  }
+  // ---- bekleyen ses cevapları (IndexedDB)
+  function store(mode, fn){ return new Promise((res, rej)=>{ if(!window.indexedDB) return rej(Error('IndexedDB yok'));
+    const o = indexedDB.open('ERNASA_V10_PENDING', 1); o.onupgradeneeded=()=>o.result.createObjectStore('pending');
+    o.onerror=()=>rej(o.error); o.onsuccess=()=>{ const db=o.result, tx=db.transaction('pending', mode); let v; const r=fn(tx.objectStore('pending')); if(r) r.onsuccess=()=>{v=r.result};
+      tx.oncomplete=()=>{db.close();res(v)}; tx.onerror=()=>{db.close();rej(tx.error)}; }; }); }
+  const keyFor = kind => (ctx.storage_id||'x')+':'+kind;
+  // ---- konuşmayı seslendir
+  let audioEl = null;
+  function speak(turn){
+    try{ if(audioEl){ audioEl.pause(); audioEl=null; } if('speechSynthesis' in window) speechSynthesis.cancel(); }catch(e){}
+    if(hasTurkishVoice()){
+      const u = new SpeechSynthesisUtterance(turn.text); u.lang='tr-TR'; u.rate=.97;
+      const v = speechSynthesis.getVoices().find(x=>x.lang.toLowerCase().startsWith('tr')); if(v) u.voice=v;
+      speechSynthesis.speak(u);
+    } else {
+      audioEl = new Audio(base+'/ses/'+encodeURIComponent(turn.id)); audioEl.play().catch(()=>{});
+    }
+  }
+  const cards = {verification: $id('v10VerificationCard'), customer: $id('v10CustomerCard')};
+  const state = {verification:null, customer:null};
+  const spoken = {};
+  function render(kind){
+    const card = cards[kind], s = state[kind], status = card.querySelector('.v10-status'), log = card.querySelector('.v10-log'), controls = card.querySelector('.v10-controls');
+    controls.replaceChildren(); log.replaceChildren();
+    if(!s){ status.textContent='Durum alınamadı; bağlantını kontrol et.'; return; }
+    for(const t of s.turns){
+      const m = document.createElement('div'); m.className='v10-msg '+t.role;
+      const who = document.createElement('small'); who.textContent = t.role==='ai' ? t.speaker : 'Sen'+(t.input_mode==='voice'?' (sesli)':'');
+      m.append(who, document.createTextNode(t.text)); log.append(m);
+    }
+    log.scrollTop = log.scrollHeight;
+    if(s.status==='not_started'){
+      status.textContent = 'Henüz başlamadın.';
+      const b = button('Başlat', 'btn primary', async ()=>{ b.disabled=true; status.textContent='Hazırlanıyor…';
+        try{ const form=new FormData(); form.append('mode', mode()); state[kind]=await call('/'+kind+'/basla', {method:'POST', body:form}); render(kind); }
+        catch(e){ status.textContent='Başlatılamadı: '+e.message; b.disabled=false; } });
+      controls.append(b); return;
+    }
+    if(s.status==='completed'){ status.textContent='✓ Tamamlandı.'; updateDone(); return; }
+    const last = s.turns[s.turns.length-1];
+    status.textContent = (kind==='verification' ? 'Soru alanı '+s.progress.current+'/'+s.progress.total : 'Görüşmedeki müşteri '+s.progress.current+'/'+s.progress.total)
+      + (s.started_at && kind==='customer' ? ' · Süre: '+minutes(s.started_at)+' dk' : '');
+    if(s.awaiting==='ai' || (last && last.role==='candidate')){
+      const b = button('Devam et', 'btn primary', async ()=>{ b.disabled=true; status.textContent='Yanıt hazırlanıyor…';
+        try{ state[kind]=await call('/'+kind+'/devam', {method:'POST'}); render(kind); }
+        catch(e){ status.textContent=e.message; b.disabled=false; } });
+      controls.append(b); return;
+    }
+    if(last && last.role==='ai' && !spoken[last.id]){ spoken[last.id]=true; speak(last); }
+    controls.append(button('🔊 Soruyu yeniden dinle', 'btn', ()=>speak(last)));
+    if(mode()==='voice') controls.append(recorder(kind, status)); else controls.append(textAnswer(kind, status));
+    const alt = button(mode()==='voice' ? 'Bu cevabı yazılı ver' : 'Bu cevabı sesli ver', 'btn', ()=>{
+      const radio = document.querySelector('input[name="v10Mode"][value="'+(mode()==='voice'?'text':'voice')+'"]'); radio.checked=true; render(kind); });
+    controls.append(alt);
+  }
+  function minutes(iso){ return Math.max(0, Math.round((Date.now()-new Date(iso).getTime())/60000)); }
+  function button(text, cls, onclick){ const b=document.createElement('button'); b.type='button'; b.className=cls; b.textContent=text; b.onclick=onclick; return b; }
+  function textAnswer(kind, status){
+    const wrap=document.createElement('div'); const area=document.createElement('textarea'); area.maxLength=4000; area.placeholder='Cevabını yaz (en az 10 karakter)…';
+    area.setAttribute('aria-label','Yazılı cevap');
+    const send=button('Cevabı gönder','btn primary', async ()=>{ const text=area.value.trim(); if(text.length<10){ status.textContent='Cevap en az 10 karakter olmalı.'; return; }
+      send.disabled=true; await submit(kind, {text}, status); send.disabled=false; });
+    wrap.append(area, document.createElement('br'), send); return wrap;
+  }
+  function recorder(kind, status){
+    const wrap=document.createElement('div'); wrap.className='v10-rec';
+    const start=button('🎙 Cevaplamaya başla','btn primary'), stop=button('■ Bitir ve gönder','btn'); stop.disabled=true;
+    let rec=null, parts=[], began=0, stream=null;
+    start.onclick=async ()=>{
+      if(!$id('v10Consent').checked){ status.textContent='Sesli cevap için izin kutusunu işaretle veya yazılı cevabı seç.'; $id('v10Consent').focus(); return; }
+      if(!navigator.mediaDevices?.getUserMedia || !window.MediaRecorder){ status.textContent='Bu tarayıcı mikrofon kaydını desteklemiyor; yazılı cevap verebilirsin.'; return; }
+      try{ stream = await navigator.mediaDevices.getUserMedia({audio:true}); }catch(e){ status.textContent='Mikrofon izni verilmedi; yazılı cevap verebilirsin.'; return; }
+      const mime=['audio/webm;codecs=opus','audio/webm','audio/mp4','audio/ogg'].find(t=>MediaRecorder.isTypeSupported && MediaRecorder.isTypeSupported(t));
+      rec=new MediaRecorder(stream, mime?{mimeType:mime}:undefined); parts=[]; began=Date.now();
+      rec.ondataavailable=e=>{ if(e.data.size) parts.push(e.data); };
+      rec.onstop=async ()=>{ stream.getTracks().forEach(t=>t.stop()); const blob=new Blob(parts,{type:(rec.mimeType||'audio/webm').split(';')[0]});
+        const pending={blob, duration:(Date.now()-began)/1000, id:eventId()};
+        try{ await store('readwrite', s=>s.put(pending, keyFor(kind))); }catch(e){}
+        await submit(kind, {audio:pending}, status); };
+      rec.start(500); start.disabled=true; stop.disabled=false; status.textContent='⏺ Kayıt sürüyor… Cevabın bitince "Bitir ve gönder"e bas.';
+    };
+    stop.onclick=()=>{ if(rec && rec.state==='recording'){ stop.disabled=true; status.textContent='Gönderiliyor ve Türkçe döküme çevriliyor…'; rec.stop(); } };
+    wrap.append(start, stop); return wrap;
+  }
+  async function submit(kind, answer, status){
+    const form=new FormData();
+    if(answer.audio){ form.append('client_event_id', answer.audio.id); form.append('consent','yes');
+      form.append('duration_seconds', String(Math.max(0.1, answer.audio.duration).toFixed(1)));
+      form.append('audio', answer.audio.blob, 'cevap.'+(answer.audio.blob.type.includes('mp4')?'m4a':answer.audio.blob.type.includes('ogg')?'ogg':'webm')); }
+    else { form.append('client_event_id', eventId()); form.append('text', answer.text); }
+    try{
+      if(navigator.onLine===false) throw Error('Çevrimdışısın.');
+      const s = await call('/'+kind+'/tur', {method:'POST', body:form});
+      if(answer.audio) try{ await store('readwrite', st=>st.delete(keyFor(kind))); }catch(e){}
+      state[kind]=s; render(kind); if(s.message) cards[kind].querySelector('.v10-status').textContent=s.message;
+    }catch(e){
+      status.textContent = 'Gönderilemedi: '+e.message+(answer.audio?' Kaydın cihazında saklanıyor; bağlantı gelince otomatik yeniden gönderilecek.':'');
+      if(answer.audio) retryLater(kind);
+      else { /* yazılı cevap metin kutusunda kalır */ }
+    }
+  }
+  let retryTimer=null;
+  function retryLater(kind){ clearTimeout(retryTimer); retryTimer=setTimeout(()=>resendPending(kind), 8000); }
+  async function resendPending(kind){
+    let pending=null; try{ pending = await store('readonly', s=>s.get(keyFor(kind))); }catch(e){}
+    if(!pending) return;
+    const status = cards[kind].querySelector('.v10-status');
+    status.textContent='Bekleyen sesli cevabın yeniden gönderiliyor…';
+    await submit(kind, {audio:pending}, status);
+  }
+  window.addEventListener('online', ()=>{ resendPending('verification'); resendPending('customer'); });
+  const done = {verification:false, lab:false, customer:false, plan:false};
+  function updateDone(){ $id('v10Done').textContent = Object.values(done).filter(Boolean).length+'/4'; }
+  async function refreshAll(){
+    try{
+      const st = await call('/durum');
+      for(const kind of ['verification','customer']){ state[kind] = st[kind].status==='not_started' ? {status:'not_started', turns:[]} : await call('/'+kind); render(kind); resendPending(kind); done[kind]=state[kind].status==='completed'; }
+      done.plan = st.sales_plan.status==='submitted'; done.lab = st.lab.status==='completed';
+      await loadLab(); await loadPlan(); updateDone();
+    }catch(e){ for(const kind of ['verification','customer']) cards[kind].querySelector('.v10-status').textContent='Durum alınamadı: '+e.message; }
+  }
+  const origRender = render;
+  render = function(kind){ origRender(kind); if(state[kind]){ done[kind] = state[kind].status==='completed'; updateDone(); } };
+  async function postJSON(path, data){ return call(path, {method:'POST', headers:{'Content-Type':'application/json'}, body:JSON.stringify(data)}); }
+  const el = (tag, attrs, ...kids) => { const n=document.createElement(tag); for(const [k,v] of Object.entries(attrs||{})){ if(k==='text') n.textContent=v; else if(k==='html') n.innerHTML=v; else if(v!=null) n.setAttribute(k,v); } for(const k of kids) if(k!=null) n.append(k); return n; };
+  // ---- müşteri kazanma laboratuvarı
+  let lab = null, lastStage = null;
+  async function loadLab(){ try{ lab = await call('/lab'); renderLab(); }catch(e){ $id('v10LabStatus').textContent='Laboratuvar yüklenemedi: '+e.message; } }
+  function feedback(stage){
+    const box = el('div', {class:'v10-feedback'});
+    if(stage.score==null){ box.append(el('p', {text:'Aşama kaydedildi. '+(stage.source==='demo' ? 'Çevrimdışı tanıtımda değerlendirme yapılmaz; gerçek sistemde CONTROL kural kontrolleri ve AI geri bildirimi burada gösterilir.' : 'Değerlendirme bekliyor.')})); return box; }
+    box.append(el('p', {}, el('b', {text:'Puan: '+stage.score+'/100'}), ' · '+(stage.source==='ai' ? 'AI geri bildirimi + CONTROL kural kontrolü' : 'Yalnız kural kontrolü (AI değerlendirmesi şu an yok)')+(stage.attempts>1?' · '+stage.attempts+'. deneme':'')));
+    const ul = el('ul'); for(const c of stage.checks) ul.append(el('li', {class:c.ok?'ok':'bad', text:(c.ok?'✓ ':'✗ ')+c.label})); box.append(ul);
+    if(stage.ai){ if(stage.ai.errors.length) box.append(el('p', {}, el('b', {text:'Hatalar: '}), stage.ai.errors.join(' · ')));
+      if(stage.ai.improvements.length) box.append(el('p', {}, el('b', {text:'Geliştirmen gerekenler: '}), stage.ai.improvements.join(' · ')));
+      if(stage.ai.summary) box.append(el('p', {text:stage.ai.summary})); }
+    return box;
+  }
+  function stageForm(stage){
+    const f = el('div', {class:'v10-stage-form'}), sc = lab.scenario, ctxs = lab.context;
+    const area = () => el('textarea', {maxlength:'4000', 'aria-label':stage.title, placeholder:'Cevabını yaz…'});
+    let text = null, extra = {};
+    if(stage.id==='arastirma'){
+      const list = el('div', {class:'v10-cards', role:'radiogroup', 'aria-label':'Sentetik firmalar'});
+      for(const c of sc.companies) list.append(el('label', {class:'v10-pick'}, el('input', {type:'radio', name:'v10Company', value:c.id}),
+        el('b', {text:' '+c.name}), el('br'), el('small', {text:c.sector+' · '+c.employees+' çalışan · aylık ~'+c.monthly_cvs+' başvuru · açık pozisyon '+c.open_positions+' · İK ekibi '+c.hr_users}), el('br'), el('small', {text:c.current+' '+c.news})));
+      f.append(list); extra.company = () => (document.querySelector('input[name="v10Company"]:checked')||{}).value;
+    }
+    if(stage.id==='karar_verici'){
+      const people = sc.profiles[ctxs.company]||[]; const list = el('div', {class:'v10-cards', role:'radiogroup', 'aria-label':'Sentetik profiller'});
+      for(const pr of people) list.append(el('label', {class:'v10-pick'}, el('input', {type:'radio', name:'v10Profile', value:pr.id}), el('b', {text:' '+pr.name}), ' — '+pr.title, el('br'), el('small', {text:'Sentetik profil (gerçek kişi değildir)'})));
+      f.append(list); extra.profile = () => (document.querySelector('input[name="v10Profile"]:checked')||{}).value;
+    }
+    if(stage.id==='paket' || stage.id==='teklif'){
+      if(stage.id==='paket'){ const sel = el('select', {id:'v10Package', 'aria-label':'Paket'}, el('option', {value:'', text:'Paket seç'}));
+        for(const p of sc.packages) sel.append(el('option', {value:p.key, text:p.label})); f.append(sel); extra.package = () => sel.value; }
+      else { f.append(el('p', {class:'muted', text:'Seçtiğin paket: '+(ctxs.package||'—')+'. Tutarları USD olarak yaz (KDV %20).'}));
+        for(const [k,l] of [['monthly_excl_vat','Aylık KDV hariç fiyat (USD)'],['vat','KDV tutarı (USD)'],['monthly_incl_vat','KDV dahil toplam (USD)']]){
+          const i = el('input', {inputmode:'decimal', id:'v10'+k, placeholder:'0,00'}); f.append(el('label', {}, l, i)); extra[k] = () => i.value; } }
+    }
+    if(stage.id==='telefon'){
+      const ph = lab.phone || {turns:[]}; const log = el('div', {class:'v10-log'});
+      for(const t of ph.turns) log.append(el('div', {class:'v10-msg '+(t.role==='ai'?'ai':'candidate')}, el('small', {text:t.role==='ai'?'Müşteri (sentetik)':'Sen'}), t.text));
+      f.append(log);
+      const answered = ph.turns.filter(t=>t.role==='candidate').length;
+      if(answered < 3){ const a = area(); const b = el('button', {type:'button', class:'btn primary'}, 'Cevapla');
+        b.onclick = async ()=>{ if(a.value.trim().length<10){ $id('v10LabStatus').textContent='Cevap en az 10 karakter olmalı.'; return; } b.disabled=true;
+          try{ lab.phone = await postJSON('/lab-telefon/tur', {text:a.value}); renderLab(); }catch(e){ $id('v10LabStatus').textContent=e.message; b.disabled=false; } };
+        f.append(a, b); return f; }
+    }
+    if(stage.id==='itiraz'){ const ob = (lab.objection||{}).objection; f.append(el('div', {class:'v10-msg ai'}, el('small', {text:'Müşteri itirazı (sentetik)'}), ob||'İtiraz hazırlanıyor…')); }
+    if(stage.id!=='telefon'){ text = area(); f.append(text); }
+    const send = el('button', {type:'button', class:'btn primary'}, stage.status==='submitted' ? 'Yeniden gönder' : 'Aşamayı gönder');
+    send.onclick = async ()=>{
+      const data = {}; if(text) data.text = text.value; for(const [k,fn] of Object.entries(extra)){ const v=fn(); if(v) data[k]=v; }
+      send.disabled=true; lastStage = stage.id; $id('v10LabStatus').textContent='Değerlendiriliyor…';
+      try{ lab = await postJSON('/lab/'+stage.id, data); done.lab = lab.completed; updateDone(); renderLab(); }
+      catch(e){ $id('v10LabStatus').textContent='Gönderilemedi: '+e.message; send.disabled=false; }
+    };
+    f.append(el('br'), send); return f;
+  }
+  function renderLab(){
+    if(!lab) return; const root = $id('v10Lab'); root.replaceChildren();
+    $id('v10LabStatus').textContent = lab.completed ? '✓ Laboratuvar tamamlandı ('+lab.done+'/'+lab.total+').' : lab.done+'/'+lab.total+' aşama tamamlandı. '+lab.scenario.notice;
+    for(const st of lab.stages){
+      const card = el('details', {class:'v10-stage '+st.status}, el('summary', {text:st.no+'. '+st.title+(st.status==='submitted'?' — '+st.score+'/100':st.status==='locked'?' — kilitli':'')}));
+      if(st.status==='open' || st.id===lastStage) card.open = true;
+      card.append(el('p', {class:'muted', text:st.task}));
+      if(st.status==='submitted'){ card.append(feedback(st)); if(st.can_retry && !lab.completed){ const r = el('button', {type:'button', class:'btn'}, 'Bu aşamayı tekrar dene ('+st.attempts+'/3)'); r.onclick=()=>{ r.replaceWith(stageForm(st)); }; card.append(r); } }
+      else if(st.status==='open') card.append(stageForm(st));
+      root.append(card);
+    }
+  }
+  // ---- 60 günlük satış faaliyet planı (CONTROL kurallarıyla)
+  const rules = $id('v10PlanRules');
+  const fields = [['daily_research','Günlük müşteri araştırması'],['weekly_research','Haftalık müşteri araştırması'],['contacts','İlk iletişim (60 gün)'],['meetings','Görüşme (60 gün)'],['demos','Demo (60 gün)'],['offers','Teklif (60 gün)'],['sales','Hedeflenen satış sayısı (60 gün)']];
+  for(const [k,l] of fields) $id('v10PlanNumbers').append(el('label', {}, l, el('input', {type:'number', min:'0', step:'1', id:'v10p_'+k, inputmode:'numeric'})));
+  const pkgRows = [];
+  if(typeof CATALOG!=='undefined' && CATALOG){ for(const t of (CATALOG.policy_rules||[])) rules.append(el('li', {text:t}));
+    rules.append(el('li', {text:'HR FLOW + ATS — '+(CATALOG.hr_flow||[]).map(p=>p.name+': matrah '+p.basis_usd+' USD, KDV hariç satış '+p.monthly_usd+' USD').join(' · ')}));
+    rules.append(el('li', {text:'Eğitim Platformu — '+(CATALOG.education||[]).map(p=>p.name+': matrah '+p.basis_usd+' USD, KDV hariç satış '+p.monthly_usd+' USD').join(' · ')}));
+    for(const p of CATALOG.hr_flow||[]) pkgRows.push(['hr_flow:'+p.name+':first','HR FLOW + ATS '+p.name+' (yeni müşteri, ilk ürün)']);
+    for(const p of CATALOG.education||[]){ pkgRows.push(['education:'+p.name+':first','Eğitim Platformu '+p.name+' (yeni müşteri, ilk ürün)']); pkgRows.push(['education:'+p.name+':second','Eğitim Platformu '+p.name+' (aynı müşteriye ikinci ürün)']); } }
+  const pkgBox = $id('v10PlanPackages'); pkgBox.className='grid2';
+  for(const [k,l] of pkgRows) pkgBox.append(el('label', {}, l, el('input', {type:'number', min:'0', step:'1', 'data-pkg':k, value:'0'})));
+  function planData(){
+    const d = {packages:{}}; for(const [k] of fields) d[k] = parseInt($id('v10p_'+k).value||'0', 10)||0;
+    document.querySelectorAll('#v10PlanPackages input').forEach(i=>{ const n=parseInt(i.value||'0',10)||0; if(n) d.packages[i.dataset.pkg]=n; });
+    d.revenue_usd = $id('v10PlanRevenue').value.trim()||'0'; d.commission_usd = $id('v10PlanCommission').value.trim()||'0'; d.narrative = $id('v10PlanText').value; return d;
+  }
+  function showChecks(r, sent){
+    const box = $id('v10PlanStatus'); box.replaceChildren();
+    box.append(el('p', {}, el('b', {text: sent ? (r.ok ? '✓ Planın İK’ya gönderildi (sürüm '+r.version+').' : 'Planın gönderildi (sürüm '+r.version+') ancak hatalar var; düzeltip yeniden gönder — eğitim, hatasız plan olmadan sonuçlandırılamaz.') : (r.ok ? '✓ Hesaplar ve hedefler tutarlı.' : 'Düzeltilmesi gerekenler:')})));
+    if(r.errors.length){ const ul=el('ul'); r.errors.forEach(x=>ul.append(el('li', {class:'bad', text:x}))); box.append(ul); }
+    if(r.warnings.length){ const ul=el('ul'); r.warnings.forEach(x=>ul.append(el('li', {text:'Uyarı: '+x}))); box.append(ul); }
+  }
+  async function loadPlan(){
+    try{ const r = await call('/plan'); $id('v10Campaign').textContent = (r.success_bonus||{}).text||'';
+      if(r.plan){ const pl=r.plan.plan; for(const [k] of fields) $id('v10p_'+k).value=pl[k];
+        document.querySelectorAll('#v10PlanPackages input').forEach(i=>{ i.value = pl.packages[i.dataset.pkg]||0; });
+        $id('v10PlanRevenue').value=pl.revenue_usd; $id('v10PlanCommission').value=pl.commission_usd; $id('v10PlanText').value=pl.narrative||'';
+        showChecks(r.plan, true); done.plan = r.plan.ok; }
+    }catch(e){ $id('v10PlanStatus').textContent='Plan yüklenemedi: '+e.message; }
+  }
+  $id('v10PlanCheck').onclick = async function(){ this.disabled=true; try{ showChecks(await postJSON('/plan/kontrol', planData()), false); }catch(e){ $id('v10PlanStatus').textContent='Kontrol edilemedi: '+e.message; } finally{ this.disabled=false; } };
+  $id('v10PlanSend').onclick = async function(){
+    if(!window.confirm('Planını yetkili İK personeline göndermeyi onaylıyor musun?')) return;
+    this.disabled=true;
+    try{ const r = await postJSON('/plan', planData()); showChecks(r, true); done.plan = r.ok; updateDone(); }
+    catch(e){ $id('v10PlanStatus').textContent='Gönderilemedi: '+e.message+' Bilgilerin bu sayfada duruyor.'; }
+    finally{ this.disabled=false; }
+  };
+  document.querySelectorAll('input[name="v10Mode"]').forEach(r=>r.addEventListener('change', ()=>{ render('verification'); render('customer'); }));
+})();
+</script>
