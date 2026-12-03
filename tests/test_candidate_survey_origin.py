@@ -34,6 +34,15 @@ class Req:
     ({}, False),
     ({"origin": "https://evil.example", "sec_fetch_site": "same-origin"}, False),
     ({"origin": "https://ernasa.com.evil.example"}, False),
+    # Origin = isteğin geldiği sunucu (özel alan adı / Render alt alan adı), şema X-Forwarded-Proto'dan
+    ({"origin": "https://ik.ernasa-musteri.com.tr", "host": "ik.ernasa-musteri.com.tr", "x_forwarded_proto": "https"}, True),
+    ({"origin": "https://ernasa.onrender.com", "host": "ernasa.onrender.com:443", "x_forwarded_proto": "https"}, True),
+    ({"origin": "http://127.0.0.1:9123", "host": "127.0.0.1:9123", "x_forwarded_proto": "http"}, True),
+    ({"origin": "http://ernasa.onrender.com", "host": "ernasa.onrender.com", "x_forwarded_proto": "https"}, False),
+    ({"origin": "https://evil.example", "host": "ernasa.onrender.com", "x_forwarded_proto": "https"}, False),
+    ({"origin": "https://ernasa.onrender.com.evil.example", "host": "ernasa.onrender.com", "x_forwarded_proto": "https"}, False),
+    ({"origin": "https://evil.example", "host": "evil.example@ernasa.com", "x_forwarded_proto": "https"}, False),
+    ({"origin": "null", "host": "ernasa.onrender.com", "sec_fetch_site": "same-site"}, False),
 ])
 def test_same_origin_rules(headers, ok):
     assert request_origin.same_origin(Req(**headers)) is ok
