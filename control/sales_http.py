@@ -785,12 +785,12 @@ def content(c, db, identity, tab, ref=None):
                               [[r['plan'].name, cr.usd(r['first']), cr.try_text(cr.estimate_try(r['first'], rate)),
                                 cr.usd(r['later']), cr.try_text(cr.estimate_try(r['later'], rate))] for r in prices]))
             out += c.card('Paket yükseltme komisyonu (USD)',
-                f'<p>Paket yükseltme ayında komisyon %{policy.UPGRADE_MONTH}’dır. Sonraki uygun dönemlerde yeni paketin USD komisyon '
+                f'<p>Paket yükseltme ayında komisyon {policy.upgrade_month_text()}. Sonraki uygun dönemlerde yeni paketin USD komisyon '
                 f'matrahı üzerinden %{policy.UPGRADE_LATER} uygulanır. Belirsiz durumlar CONTROL incelemesine alınır.</p>'
-                + c.table(('Yükseltme',f'Yükseltme ayı %{policy.UPGRADE_MONTH} (USD)',f'Sonraki dönem %{policy.UPGRADE_LATER} (USD)'),
+                + c.table(('Yükseltme',f'Yükseltme ayı · matrah farkı × %{policy.UPGRADE_MONTH} (USD)',f'Sonraki dönem · yeni paket × %{policy.UPGRADE_LATER} (USD)'),
                           [[f'{a} → {b}', cr.usd(m), cr.usd(l)] for a, b, m, l in cr.upgrade_examples()]))
             out += c.card('ERNASA Eğitim Platformu', '<p>Ayrı abonelik. Eğitim atama, ilerleme takibi, bilgi ölçme ve izinli sesli/görüntülü sunum. AI eğitim raporu geliştirme ve kabul testi sonrasında sunulur. '
-                          f'HR FLOW kullanan müşteriye satıldığında ikinci üründür: ilk abonelik dönemi %{policy.SECOND_PRODUCT_FIRST}, sonraki dönemler %{policy.SECOND_PRODUCT_LATER} komisyon (komisyon matrahı aylık USD fiyatıdır).</p>'+c.table(('Paket','Aylık fiyat (USD)','Aylık eğitim katılımcısı'),education_rows))
+                          f'HR FLOW kullanan müşteriye satıldığında ikinci üründür: {policy.second_product_text()} komisyon (komisyon matrahı aylık USD fiyatıdır).</p>'+c.table(('Paket','Aylık fiyat (USD)','Aylık eğitim katılımcısı'),education_rows))
             out += c.card('Kuruma özel eğitim içeriği', c.table(('Hizmet','Konu başına (TL)'),[['Hazır dokümandan eğitim','750'],['Özgün eğitim ve sınav','1.750'],['İleri teknik / mesleki eğitim','3.500'],['Özel video / animasyon','Özel teklif']]))
             out += c.card('Fiyat koşulları','<p>Fiyatlar KDV hariçtir. Türkiye sözleşme, fatura ve tahsilatları TL ile yapılır. Sabit kur kampanyası yoktur. Güncel kur ve TL tutarı resmi teklif aşamasında CONTROL tarafından doğrulanır. Liste fiyatı resmi teklif değildir; indirim ve teklif onayı CONTROL yetkisindedir.</p>')
         if section == 'resources':

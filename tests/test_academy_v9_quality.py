@@ -45,11 +45,12 @@ def test_academy_commercial_content_is_generated_from_control_policy():
     basis = q["Enterprise paketinin KDV hariç satış fiyatı 1.089,89 USD. Komisyon matrahı nedir?"]
     assert basis["answers"][basis["right"]] == "999,99 USD"
     upgrade = q["Starter paketinden Enterprise paketine yükselten müşterinin yükseltme ayı komisyonu nedir?"]
-    assert upgrade["answers"][upgrade["right"]] == f"0,00 USD (%{policy.UPGRADE_MONTH})" and policy.UPGRADE_MONTH == 0
+    # EK-1 Sürüm 2: (999,99 − 99,99) × %2 = 18,00 USD; o ay ayrıca %5 yok
+    assert upgrade["answers"][upgrade["right"]] == "18,00 USD (fark × %2)" and policy.UPGRADE_MONTH == 2
     after = q["Aynı müşterinin yükseltmeden sonraki ilk uygun dönemi tahsil edildi. Komisyon nedir?"]
     assert after["answers"][after["right"]] == f"{usd(enterprise * Decimal(policy.UPGRADE_LATER) / 100)} USD"
     second = q["HR FLOW müşterisine ikinci ürün olarak Eğitim Platformu Starter satıldı. İlk abonelik döneminin komisyonu nedir?"]
-    assert second["answers"][second["right"]] == "0,00 USD (%0)"
+    assert second["answers"][second["right"]] == "3,75 USD (%5)" and policy.SECOND_PRODUCT_FIRST == 5
     later = q["Aynı ikinci ürünün ikinci dönemi tahsil edildi. Komisyon nedir?"]
     assert later["answers"][later["right"]] == f"{usd(edu * Decimal(policy.SECOND_PRODUCT_LATER) / 100)} USD"
     catalog = content.catalog()
@@ -64,7 +65,7 @@ def test_academy_commercial_content_is_generated_from_control_policy():
     assert commission_report.POLICY_RULES == policy.POLICY_RULES and commission_report.POLICY_SHORT == policy.POLICY_SHORT
     ticari = {x["prompt"]: x for x in content.exam_questions() if x["area"] == "ticari"}
     up = ticari["Growth paketinden Enterprise paketine yükseltme ayında komisyon?"]
-    assert up["answers"][up["right"]] == "0,00 USD"
+    assert up["answers"][up["right"]] == "15,00 USD"  # (999,99 − 249,99) × %2
     faq = " ".join(a for _, a in catalog["faq"])
     assert "WhatsApp API modülleri komisyon dışıdır" in faq and "%8,99" in faq and "KDV" in faq
     source = open(content.__file__, encoding="utf-8").read()
@@ -77,18 +78,18 @@ def test_control_change_propagates_automatically(monkeypatch):
     from control import commission_policy as policy
     monkeypatch.setattr(policy, "UPGRADE_MONTH", 3)
     lessons = academy_results.curriculum()["lessons"]
-    assert lessons["komisyon-sifir"]["title"] == "Paket yükseltme: yükseltme ayı %3, sonra %5"
-    assert "Paket yükseltme ayı: %3;" in " ".join(lessons["komisyon-sifir"]["learn"])
+    assert lessons["komisyon-sifir"]["title"] == "Paket yükseltme: matrah farkı × %3, sonra %5"
+    assert "pozitif fark üzerinden %3" in " ".join(lessons["komisyon-sifir"]["learn"])
     assert {r["id"]: r["rate"] for r in content.catalog()["rules"]}["upgrade_month"] == 3
     from control import commission_report
     assert "%3" in commission_report.POLICY_SHORT
     monkeypatch.undo()
-    assert academy_results.curriculum()["lessons"]["komisyon-sifir"]["title"] == "Paket yükseltme: yükseltme ayı %0, sonra %5"
+    assert academy_results.curriculum()["lessons"]["komisyon-sifir"]["title"] == "Paket yükseltme: matrah farkı × %2, sonra %5"
 
 
 def test_page_on_disk_matches_control():
     html = open(academy_results.academy_audio.ACADEMY_V9_HTML, encoding="utf-8").read()
-    for stale in ("PRO 999", "projectdemo", "kâr payı (kurgusal", "matrah farkı üzerinden %2", "1079.99", "109.99"):
+    for stale in ("PRO 999", "projectdemo", "kâr payı (kurgusal", "Paket yükseltme ayı: %0", "ilk abonelik dönemi %0", "1079.99", "109.99"):
         assert stale not in html, stale
     assert content.render_page(html) == html  # dosya CONTROL içeriğiyle güncel (idempotent)
 
@@ -272,4 +273,6 @@ def test_new_contract_template_and_guide_are_generated_from_control():
         assert path.read_text(encoding="utf-8") == sales_documents.render(path), path.name
     text = sales_documents.CONTRACT.read_text(encoding="utf-8")
     assert "| Enterprise | 7 | 400 | 7 | 1.089,89 | 1.307,87 | 999,99 | 250,00 | 50,00 |" in text
-    assert "Paket yükseltme ayı: %0" in text and "PRO" not in text
+    assert "Paket yükseltme ayı: eski ve yeni paketin komisyon matrahları arasındaki pozitif fark üzerinden %2" in text
+    assert "| Starter → Enterprise | 18,00 | 50,00 |" in text and "ikinci ürün: ilk abonelik dönemi dahil her uygun dönem %5" in text.replace("satılan ikinci ürün:", "ikinci ürün:")
+    assert "EK-1 Sürüm 2 (28.11.2026)" in text and "%0;" not in text and "PRO" not in text

@@ -1,4 +1,4 @@
-"""ERNASA CONTROL · tek yetkili komisyon politikası (onaylı politika 2026-11-27).
+"""ERNASA CONTROL · tek yetkili komisyon politikası (EK-1 Sürüm 2, 28.11.2026 · kurucu onayı 03.12.2026).
 
 Bu modül ticari kuralların TEK tanımıdır. Ödeme motoru (sales._book), CONTROL/Sales Hub ekranları,
 komisyon raporları ve ERNASA Akademi (ders, soru bankası, sınav, SSS, komisyon simülasyonu) oranları,
@@ -11,14 +11,16 @@ from decimal import Decimal, ROUND_HALF_UP
 
 from .billing_catalog import EDUCATION, HR_FLOW, commission_usd, fixed_try_minor, sale_price_usd  # noqa: F401
 
-POLICY_ID = "2026-12-02"
+POLICY_ID = "2026-12-03"
+CONTRACT_ANNEX = "EK-1 Sürüm 2 (28.11.2026)"
 
-# Oranlar (yüzde) — kurucu kararı 02.12.2026. Başka hiçbir modül oran tanımlamaz.
+# Oranlar (yüzde) — 28.11.2026 tarihli EK-1 Sürüm 2; kurucu onayı 03.12.2026 (önceki %0 talimatları iptal).
+# Başka hiçbir modül oran tanımlamaz.
 ACQUISITION_FIRST = 25      # temsilcinin kazandırdığı yeni müşterinin ilk ürünü, ilk tahsil edilen dönem
 ACQUISITION_LATER = 5       # aynı aboneliğin sonraki uygun dönemleri
-UPGRADE_MONTH = 0           # paket yükseltme ayı
-UPGRADE_LATER = 5           # yükseltme sonrası uygun dönemler (yeni paketin matrahı)
-SECOND_PRODUCT_FIRST = 0    # ikinci (ayrı) ürünün ilk abonelik dönemi
+UPGRADE_MONTH = 2           # paket yükseltme ayı: eski → yeni paket komisyon matrahlarının POZİTİF FARKI üzerinden
+UPGRADE_LATER = 5           # yükseltme sonrası uygun dönemler (yeni paketin matrahı); yükseltme ayında ayrıca ödenmez
+SECOND_PRODUCT_FIRST = 5    # aynı müşterinin ikinci ürünü: ilk abonelik dönemi dahil
 SECOND_PRODUCT_LATER = 5    # ikinci ürünün sonraki uygun dönemleri
 RESUBSCRIPTION = 5          # iptal sonrası yeniden abonelik (mevcut CONTROL kuralı; süre fark etmez)
 EXISTING_CUSTOMER = 0       # temsilcinin kazandırmadığı (mevcut) müşteri
@@ -50,15 +52,31 @@ def try_text(minor):
     return f"{minor // 100:,}".replace(",", ".") + f",{minor % 100:02d} TL"
 
 
+def upgrade_month_text():
+    return (f"eski ve yeni paketin komisyon matrahları arasındaki pozitif fark üzerinden {pct(UPGRADE_MONTH)} "
+            f"(bu ay ayrıca {pct(UPGRADE_LATER)} ödenmez)")
+
+
+def second_product_text():
+    if SECOND_PRODUCT_FIRST == SECOND_PRODUCT_LATER:
+        return f"ilk abonelik dönemi dahil her uygun dönem {pct(SECOND_PRODUCT_LATER)}"
+    return f"ilk abonelik dönemi {pct(SECOND_PRODUCT_FIRST)}, sonraki uygun dönemler {pct(SECOND_PRODUCT_LATER)}"
+
+
+def upgrade_commission_usd(old_basis, new_basis):
+    """Yükseltme ayı komisyonu: (yeni − eski) pozitif matrah farkı × UPGRADE_MONTH; fark yoksa 0 (CONTROL incelemesi)."""
+    difference = Decimal(str(new_basis)) - Decimal(str(old_basis))
+    return commission_usd(difference, UPGRADE_MONTH) if difference > 0 else Decimal("0.00")
+
+
 # --------------------------------------------------------------------------- tek ifade (bütün ekranlar)
 # Metinler her okunuşta güncel oranlardan üretilir (modül düzeyi __getattr__): POLICY_RULES, POLICY_SHORT,
 # CONTRACT_RATES ve SIMULATION hiçbir yerde ayrıca yazılmaz.
 def _rules():
     return (
         f"Yeni müşterinin ilk ürün aboneliği: ilk tahsil edilen dönem {pct(ACQUISITION_FIRST)}, sonraki uygun dönemler {pct(ACQUISITION_LATER)}.",
-        f"Paket yükseltme ayı: {pct(UPGRADE_MONTH)}; sonraki uygun dönemler yeni paketin matrahı üzerinden {pct(UPGRADE_LATER)}.",
-        f"Temsilcinin kazandırdığı müşteriye satılan ikinci ürün: ilk abonelik dönemi {pct(SECOND_PRODUCT_FIRST)}, "
-        f"sonraki uygun dönemler {pct(SECOND_PRODUCT_LATER)}.",
+        f"Paket yükseltme ayı: {upgrade_month_text()}; sonraki uygun dönemler yeni paketin matrahı üzerinden {pct(UPGRADE_LATER)}.",
+        f"Temsilcinin kazandırdığı müşteriye satılan ikinci ürün: {second_product_text()}.",
         f"Aboneliğini iptal edip yeniden başlatan müşteri (süre fark etmez): {pct(RESUBSCRIPTION)}; aynı müşteriye ikinci kez "
         f"{pct(ACQUISITION_FIRST)} uygulanmaz.",
         f"Temsilcinin kazandırmadığı mevcut müşteri: {pct(EXISTING_CUSTOMER)}. Özel projelerde komisyon CONTROL tarafından belirlenir.",
@@ -69,14 +87,14 @@ def _rules():
 
 def _short():
     return (f"Komisyon (USD): ilk ürün {pct(ACQUISITION_FIRST)}, sonraki dönemler {pct(ACQUISITION_LATER)} · paket yükseltme ayı "
-            f"{pct(UPGRADE_MONTH)}, sonra {pct(UPGRADE_LATER)} · ikinci ürün ilk dönem {pct(SECOND_PRODUCT_FIRST)}, sonra "
-            f"{pct(SECOND_PRODUCT_LATER)} · yeniden abonelik {pct(RESUBSCRIPTION)} · {EXCLUDED_MODULES[0]} komisyon dışı.")
+            f"matrah farkı × {pct(UPGRADE_MONTH)}, sonra yeni paket × {pct(UPGRADE_LATER)} · ikinci ürün {second_product_text()} · "
+            f"yeniden abonelik {pct(RESUBSCRIPTION)} · {EXCLUDED_MODULES[0]} komisyon dışı.")
 
 
 def _contract_rates():
     return (f"ilk ürün aboneliğinin ilk dönemi {pct(ACQUISITION_FIRST)}, sonraki dönemler {pct(ACQUISITION_LATER)}; paket yükseltme ayı "
-            f"{pct(UPGRADE_MONTH)}, sonrası {pct(UPGRADE_LATER)}; ikinci ürünün ilk dönemi {pct(SECOND_PRODUCT_FIRST)}, sonraki dönemler "
-            f"{pct(SECOND_PRODUCT_LATER)}; yeniden abonelik {pct(RESUBSCRIPTION)}; özel projelerde CONTROL kararı.")
+            f"{upgrade_month_text()}, sonrası yeni paketin matrahı üzerinden {pct(UPGRADE_LATER)}; ikinci ürün {second_product_text()}; "
+            f"yeniden abonelik {pct(RESUBSCRIPTION)}; özel projelerde CONTROL kararı.")
 
 
 def _simulation():
@@ -84,7 +102,7 @@ def _simulation():
     return (
         {"id": "acquisition_first", "label": "Yeni müşteri · ilk ürün, ilk dönem", "rate": ACQUISITION_FIRST, "basis": "plan"},
         {"id": "acquisition_later", "label": "Aynı aboneliğin sonraki uygun dönemi", "rate": ACQUISITION_LATER, "basis": "plan"},
-        {"id": "upgrade_month", "label": "Paket yükseltme ayı", "rate": UPGRADE_MONTH, "basis": "plan"},
+        {"id": "upgrade_month", "label": "Paket yükseltme ayı (matrah farkı)", "rate": UPGRADE_MONTH, "basis": "difference"},
         {"id": "upgrade_later", "label": "Yükseltme sonrası uygun dönem (yeni paket)", "rate": UPGRADE_LATER, "basis": "plan"},
         {"id": "second_product_first", "label": "İkinci ürün · ilk abonelik dönemi", "rate": SECOND_PRODUCT_FIRST, "basis": "plan"},
         {"id": "second_product_later", "label": "İkinci ürün · sonraki uygun dönem", "rate": SECOND_PRODUCT_LATER, "basis": "plan"},
@@ -119,7 +137,7 @@ def upgrade_examples():
     out = []
     for i, old in enumerate(HR_FLOW):
         for new in HR_FLOW[i + 1:]:
-            out.append((old.name, new.name, commission_usd(new.commission_usd, UPGRADE_MONTH),
+            out.append((old.name, new.name, upgrade_commission_usd(old.commission_usd, new.commission_usd),
                         commission_usd(new.commission_usd, UPGRADE_LATER)))
     return out
 
@@ -131,7 +149,7 @@ def calculation_examples(fx=EXAMPLE_FX):
     rows = (
         ("Yeni müşteri, Starter, ilk ay", s, ACQUISITION_FIRST),
         ("Aynı abonelik, sonraki ay", s, ACQUISITION_LATER),
-        ("Starter → Growth yükseltme ayı", g, UPGRADE_MONTH),
+        ("Starter → Growth yükseltme ayı (matrah farkı)", g - s, UPGRADE_MONTH),
         ("Yükseltmeden sonraki ay (Growth)", g, UPGRADE_LATER),
         ("HR FLOW müşterisine ikinci ürün Eğitim Starter, ilk ay", edu, SECOND_PRODUCT_FIRST),
         ("İkinci ürün Eğitim Starter, sonraki ay", edu, SECOND_PRODUCT_LATER),

@@ -285,7 +285,8 @@ def _book(db, p, op, c, period, reference, amount, cost, collected_on, verified_
     Commission policy (control.commission_policy, the single commercial source; rates are read from there):
     - first product subscription of a won customer without any earlier collection: ACQUISITION_FIRST once per
       customer (sales_first_product index + customer_has_history); later periods ACQUISITION_LATER;
-    - package upgrade month (kind 'upgrade'): UPGRADE_MONTH; later periods UPGRADE_LATER on the new basis;
+    - package upgrade month (kind 'upgrade'): UPGRADE_MONTH of the POSITIVE USD basis difference (new - old package);
+      no UPGRADE_LATER in that month; later periods UPGRADE_LATER on the new basis (EK-1 Sürüm 2, 28.11.2026);
     - second product (kind 'addon'): SECOND_PRODUCT_FIRST in its first period, later SECOND_PRODUCT_LATER;
     - re-subscription (kind 'subscription' with earlier history): RESUBSCRIPTION;
     - existing (not won) customer: EXISTING_CUSTOMER. Projects: manual CONTROL decision.

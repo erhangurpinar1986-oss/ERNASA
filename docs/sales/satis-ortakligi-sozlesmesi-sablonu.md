@@ -1,4 +1,4 @@
-# ERNASA Satış Ortaklığı Sözleşmesi — Şablon (Sürüm 2026-12-02, ticari bölümler ERNASA CONTROL'den üretilir)
+# ERNASA Satış Ortaklığı Sözleşmesi — Şablon (Sürüm 2026-12-03, komisyon oranları EK-1 Sürüm 2 (28.11.2026); ticari bölümler ERNASA CONTROL'den üretilir)
 
 > **Kullanım notu:** Bu şablon yalnızca bu tarihten sonra imzalanacak **yeni** satış ortaklığı sözleşmelerinde
 > kullanılır. Mevcut imzalı sözleşmeler tek taraflı olarak değiştirilmez; değişiklik ancak tarafların yazılı
@@ -29,8 +29,8 @@ Satış Ortağı yalnızca kendi müşteri kayıtlarına erişir ve kişisel ver
 
 4.2. **Oranlar.** Oranlar ve örnekler Ek-1'dedir. ERNASA CONTROL politikası:
 - Yeni müşterinin ilk ürün aboneliği: ilk tahsil edilen dönem %25, sonraki uygun dönemler %5.
-- Paket yükseltme ayı: %0; sonraki uygun dönemler yeni paketin matrahı üzerinden %5.
-- Temsilcinin kazandırdığı müşteriye satılan ikinci ürün: ilk abonelik dönemi %0, sonraki uygun dönemler %5.
+- Paket yükseltme ayı: eski ve yeni paketin komisyon matrahları arasındaki pozitif fark üzerinden %2 (bu ay ayrıca %5 ödenmez); sonraki uygun dönemler yeni paketin matrahı üzerinden %5.
+- Temsilcinin kazandırdığı müşteriye satılan ikinci ürün: ilk abonelik dönemi dahil her uygun dönem %5.
 - Aboneliğini iptal edip yeniden başlatan müşteri (süre fark etmez): %5; aynı müşteriye ikinci kez %25 uygulanmaz.
 - Temsilcinin kazandırmadığı mevcut müşteri: %0. Özel projelerde komisyon CONTROL tarafından belirlenir.
 - Komisyon matrahı merkezi katalogdaki USD tutarıdır; ödeme kuruluşu ve banka maliyetleri ile KDV matraha dahil değildir. WhatsApp API modülleri komisyon dışıdır. Tahsilat doğrulanmadan hak ediş oluşmaz.
@@ -90,16 +90,16 @@ Satış fiyatlarına %8,99 ödeme maliyeti dahildir; KDV %20 ayrıca uygulanır.
 | Business | 5 | 250 | 5 | 544,94 | 653,93 | 499,99 | 125,00 | 25,00 |
 | Enterprise | 7 | 400 | 7 | 1.089,89 | 1.307,87 | 999,99 | 250,00 | 50,00 |
 
-**Paket yükseltme (yükseltme ayı %0, sonraki dönemler yeni paket × %5):**
+**Paket yükseltme (yükseltme ayı: eski ve yeni paketin komisyon matrahları arasındaki pozitif fark üzerinden %2 (bu ay ayrıca %5 ödenmez); sonraki dönemler yeni paket × %5):**
 
-| Yükseltme | Yükseltme ayı (USD) | Sonraki dönem (USD) |
+| Yükseltme | Yükseltme ayı · matrah farkı × %2 (USD) | Sonraki dönem (USD) |
 |---|---:|---:|
-| Starter → Growth | 0,00 | 12,50 |
-| Starter → Business | 0,00 | 25,00 |
-| Starter → Enterprise | 0,00 | 50,00 |
-| Growth → Business | 0,00 | 25,00 |
-| Growth → Enterprise | 0,00 | 50,00 |
-| Business → Enterprise | 0,00 | 50,00 |
+| Starter → Growth | 3,00 | 12,50 |
+| Starter → Business | 8,00 | 25,00 |
+| Starter → Enterprise | 18,00 | 50,00 |
+| Growth → Business | 5,00 | 25,00 |
+| Growth → Enterprise | 15,00 | 50,00 |
+| Business → Enterprise | 10,00 | 50,00 |
 
 **Örnekler (satışta uygulanan kur 50,77 TL):**
 
@@ -107,9 +107,9 @@ Satış fiyatlarına %8,99 ödeme maliyeti dahildir; KDV %20 ayrıca uygulanır.
 |---|---|---:|
 | Yeni müşteri, Starter, ilk ay | 99,99 × %25 = 25,00 | 1.269,25 |
 | Aynı abonelik, sonraki ay | 99,99 × %5 = 5,00 | 253,85 |
-| Starter → Growth yükseltme ayı | 249,99 × %0 = 0,00 | 0,00 |
+| Starter → Growth yükseltme ayı (matrah farkı) | 150,00 × %2 = 3,00 | 152,31 |
 | Yükseltmeden sonraki ay (Growth) | 249,99 × %5 = 12,50 | 634,63 |
-| HR FLOW müşterisine ikinci ürün Eğitim Starter, ilk ay | 75,00 × %0 = 0,00 | 0,00 |
+| HR FLOW müşterisine ikinci ürün Eğitim Starter, ilk ay | 75,00 × %5 = 3,75 | 190,39 |
 | İkinci ürün Eğitim Starter, sonraki ay | 75,00 × %5 = 3,75 | 190,39 |
 | İptalden 1 yıl sonra yeniden Starter | 99,99 × %5 = 5,00 | 253,85 |
 <!-- CONTROL:END ek-1 -->

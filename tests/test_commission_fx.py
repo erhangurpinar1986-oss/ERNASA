@@ -146,24 +146,22 @@ def test_renewal_uses_its_own_sale_rate_and_never_reapplies_25(db):
     assert fx_rows(db)[-1]["rate"] == 5 and fx_rows(db)[-1]["amount_minor"] == 25385   # 5.00 USD x 50.77
 
 
-def test_upgrade_month_zero_then_five_percent(db):
+def test_upgrade_month_two_percent_of_difference_then_five_percent(db):
     customer, prop = sale(db, 3, tax="3333333333")
     pay_bank(db, prop, "Starter")
     _, up = sale(db, 3, kind="upgrade", customer=customer)
     day = lambda n: (date.fromisoformat(START) + timedelta(days=n)).isoformat()
     pay_bank(db, up, "Business", period_start=day(31))
     pay_bank(db, up, "Business", period_start=day(62))
-    # Starter -> Business (politika 2026-12-02): yükseltme ayı %0; sonra %5 of 499.99 = 25.00 USD x 50.77
-    assert [(r["rate"], r["amount_minor"]) for r in fx_rows(db)] == [(25, 126925), (0, 0), (5, 126925)]
+    # Starter -> Business: (499.99 - 99.99) = 400.00 USD x %2 = 8.00 USD x 50.77 = 406,16 TL; then %5 of 499.99 = 25.00 USD
+    assert [(r["rate"], r["amount_minor"]) for r in fx_rows(db)] == [(25, 126925), (2, 40616), (5, 126925)]
 
 
-def test_second_product_zero_first_period_then_five_percent(db):
+def test_second_product_five_percent_from_first_period(db):
     customer, prop = sale(db, 4, tax="4444444444")
     pay_bank(db, prop, "Starter")
     _, addon = sale(db, 4, kind="addon", customer=customer)
     pay_bank(db, addon, "Growth", period_start=(date.fromisoformat(START) + timedelta(days=31)).isoformat())
-    assert fx_rows(db)[-1]["rate"] == 0 and fx_rows(db)[-1]["amount_minor"] == 0
-    pay_bank(db, addon, "Growth", period_start=(date.fromisoformat(START) + timedelta(days=62)).isoformat())
     assert fx_rows(db)[-1]["rate"] == 5 and fx_rows(db)[-1]["amount_minor"] == fixed_try_minor(Decimal("12.50"), Decimal("50.77"))
 
 
@@ -237,7 +235,7 @@ def test_price_list_in_usd_with_current_rate_estimates(db, monkeypatch):
     for text in ("KDV hariç satış (USD)", "Komisyon matrahı (USD)", "İlk dönem %25 (USD)", "Sonraki dönem %5 (USD)",
                  "$108,98", "$99,99", "$25,00", "$5,00", "$1.089,89", "$999,99", "$250,00", "$50,00", "$1.307,87",
                  "Aylık CV", "Pozisyon", "İK kullanıcısı", "KDV dahil fiyat (USD)", "%8,99 ödeme maliyeti", "KDV %20",
-                 "Enterprise", "Yükseltme ayı %0 (USD)",
+                 "Enterprise", "Yükseltme ayı · matrah farkı × %2 (USD)", "$18,00",
                  "50,7700 TL", "27.11.2026", "tahminidir", "1.269,25 TL", "253,85 TL"):
         assert text in page, text
     cr._CACHE.clear()

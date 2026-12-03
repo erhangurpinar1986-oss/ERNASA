@@ -79,7 +79,8 @@ def faq_entries():
          f"{P.POLICY_RULES[0]} Örnek: {first} {money(s)} × %{P.ACQUISITION_FIRST} = {money(pct(s, P.ACQUISITION_FIRST))} USD; "
          f"sonraki dönem {money(pct(s, P.ACQUISITION_LATER))} USD. TL hak ediş satıştaki TCMB kuruyla sabitlenir."],
         ["Mevcut müşteriyi üst pakete çıkarınca komisyon?",
-         f"{P.POLICY_RULES[1]} Örnek: {first} → Growth: yükseltme ayı {money(pct(g, P.UPGRADE_MONTH))} USD, sonraki dönem "
+         f"{P.POLICY_RULES[1]} Örnek: {first} → Growth: yükseltme ayı ({money(g)} − {money(s)}) × %{P.UPGRADE_MONTH} = "
+         f"{money(P.upgrade_commission_usd(s, g))} USD, sonraki dönem "
          f"{money(pct(g, P.UPGRADE_LATER))} USD."],
         ["Mevcut müşteriye ikinci bir ürün satıldığında komisyon?",
          f"{P.POLICY_RULES[2]} Örnek: Eğitim Platformu Starter {money(edu)} USD: ilk dönem {money(pct(edu, P.SECOND_PRODUCT_FIRST))} USD, "
@@ -137,7 +138,7 @@ def _commission_lessons():
         },
         "komisyon-devam": {
             "title": f"Devam eden dönemler ve ikinci ürün: %{P.ACQUISITION_LATER}",
-            "summary": f"Sonraki uygun dönemler %{P.ACQUISITION_LATER} · ikinci ürünün ilk dönemi %{P.SECOND_PRODUCT_FIRST}, sonrası %{P.SECOND_PRODUCT_LATER}.",
+            "summary": f"Sonraki uygun dönemler %{P.ACQUISITION_LATER} · ikinci ürün: {P.second_product_text()}.",
             "learn": [
                 f"Aynı aboneliğin sonraki uygun tahsil edilen dönemlerinde komisyon %{P.ACQUISITION_LATER}’tir. Örnek: {first} "
                 f"{money(s)} × %{P.ACQUISITION_LATER} = {money(pct(s, P.ACQUISITION_LATER))} USD.",
@@ -154,33 +155,36 @@ def _commission_lessons():
                     f"%{P.RESUBSCRIPTION} · {money(pct(s, P.RESUBSCRIPTION))} USD"), 2,
                    f"Yeniden abonelikte süre fark etmeksizin %{P.RESUBSCRIPTION}; aynı müşteriye ikinci %{P.ACQUISITION_FIRST} yok."),
                 _q("HR FLOW müşterisine ikinci ürün olarak Eğitim Platformu Starter satıldı. İlk abonelik döneminin komisyonu nedir?",
-                   (f"{money(pct(edu, P.SECOND_PRODUCT_LATER))} USD (%{P.SECOND_PRODUCT_LATER})", f"{money(pct(edu, P.SECOND_PRODUCT_FIRST))} USD (%{P.SECOND_PRODUCT_FIRST})",
+                   ("0,00 USD", f"{money(pct(edu, P.SECOND_PRODUCT_FIRST))} USD (%{P.SECOND_PRODUCT_FIRST})",
                     f"{money(pct(edu, P.ACQUISITION_FIRST))} USD (%{P.ACQUISITION_FIRST})"), 1,
-                   f"İkinci ürünün ilk abonelik döneminde komisyon %{P.SECOND_PRODUCT_FIRST}’dır."),
+                   f"İkinci ürün: {P.second_product_text()}; ilk dönem {money(edu)} × %{P.SECOND_PRODUCT_FIRST} = "
+                   f"{money(pct(edu, P.SECOND_PRODUCT_FIRST))} USD. Aynı müşteriye ikinci kez %{P.ACQUISITION_FIRST} uygulanmaz."),
                 _q("Aynı ikinci ürünün ikinci dönemi tahsil edildi. Komisyon nedir?",
-                   (f"{money(pct(edu, P.SECOND_PRODUCT_LATER))} USD", f"{money(pct(edu, P.SECOND_PRODUCT_FIRST))} USD", f"{money(pct(edu, P.ACQUISITION_FIRST))} USD"), 0,
+                   (f"{money(pct(edu, P.SECOND_PRODUCT_LATER))} USD", "0,00 USD", f"{money(pct(edu, P.ACQUISITION_FIRST))} USD"), 0,
                    f"İkinci ürünün sonraki uygun dönemleri %{P.SECOND_PRODUCT_LATER}: {money(edu)} × %{P.SECOND_PRODUCT_LATER} = {money(pct(edu, P.SECOND_PRODUCT_LATER))} USD."),
             ],
         },
         "komisyon-sifir": {
-            "title": f"Paket yükseltme: yükseltme ayı %{P.UPGRADE_MONTH}, sonra %{P.UPGRADE_LATER}",
-            "summary": f"Yükseltme ayında %{P.UPGRADE_MONTH}; sonraki uygun dönemlerde yeni paketin matrahı × %{P.UPGRADE_LATER}.",
+            "title": f"Paket yükseltme: matrah farkı × %{P.UPGRADE_MONTH}, sonra %{P.UPGRADE_LATER}",
+            "summary": f"Yükseltme ayında {P.upgrade_month_text()}; sonraki uygun dönemlerde yeni paketin matrahı × %{P.UPGRADE_LATER}.",
             "learn": [
                 P.POLICY_RULES[1],
                 f"Örnekler: {upgrades}.",
                 "İndirimli/kısmi dönem, aynı ay içinde birden fazla yükseltme veya önceki paketin belirlenemediği durumlar "
                 "CONTROL incelemesine alınır. Tek seferlik özel projede otomatik komisyon yoktur.",
             ],
-            "steps": ["Yükseltme ayını belirle", f"Yükseltme ayında %{P.UPGRADE_MONTH} uygula",
+            "steps": ["Yükseltme ayını ve eski/yeni paketi belirle",
+                      f"Yükseltme ayında (yeni − eski matrah) × %{P.UPGRADE_MONTH} uygula; o ay ayrıca %{P.UPGRADE_LATER} ödenmez",
                       f"Sonraki uygun dönemlerde yeni matrah × %{P.UPGRADE_LATER} hesapla"],
-            "scenario": f"Örnek görüşmede: yükseltme ayı %{P.UPGRADE_MONTH}, sonraki uygun dönemler yeni paket üzerinden %{P.UPGRADE_LATER}. Aday müşteri sorusuna olgusal ve açık yanıt verir.",
+            "scenario": f"Örnek görüşmede: yükseltme ayı matrah farkı × %{P.UPGRADE_MONTH}, sonraki uygun dönemler yeni paket üzerinden %{P.UPGRADE_LATER}. Aday müşteri sorusuna olgusal ve açık yanıt verir.",
             "questions": [
                 _q(f"{first} paketinden {top} paketine yükselten müşterinin yükseltme ayı komisyonu nedir?",
-                   (f"{money(pct(p, P.UPGRADE_MONTH))} USD (%{P.UPGRADE_MONTH})", f"{money(pct(p - s, P.ACQUISITION_LATER))} USD (fark × %{P.ACQUISITION_LATER})",
-                    f"{money(pct(p, P.UPGRADE_LATER))} USD (%{P.UPGRADE_LATER})"), 0,
-                   f"Paket yükseltme ayında komisyon %{P.UPGRADE_MONTH}’dır."),
+                   (f"{money(P.upgrade_commission_usd(s, p))} USD (fark × %{P.UPGRADE_MONTH})", f"{money(pct(p - s, P.ACQUISITION_LATER))} USD (fark × %{P.ACQUISITION_LATER})",
+                    f"{money(pct(p, P.UPGRADE_LATER))} USD (yeni paket × %{P.UPGRADE_LATER})"), 0,
+                   f"Yükseltme ayı: ({money(p)} − {money(s)}) × %{P.UPGRADE_MONTH} = {money(P.upgrade_commission_usd(s, p))} USD; "
+                   f"o ay ayrıca %{P.UPGRADE_LATER} ödenmez."),
                 _q("Aynı müşterinin yükseltmeden sonraki ilk uygun dönemi tahsil edildi. Komisyon nedir?",
-                   (f"{money(pct(p, P.ACQUISITION_FIRST))} USD", f"{money(pct(p, P.UPGRADE_LATER))} USD", f"{money(pct(p, P.UPGRADE_MONTH))} USD"), 1,
+                   (f"{money(pct(p, P.ACQUISITION_FIRST))} USD", f"{money(pct(p, P.UPGRADE_LATER))} USD", f"{money(P.upgrade_commission_usd(s, p))} USD"), 1,
                    f"Yükseltme sonrası uygun dönemler yeni paket matrahı × %{P.UPGRADE_LATER}: {money(p)} × %{P.UPGRADE_LATER} = {money(pct(p, P.UPGRADE_LATER))} USD."),
                 _q("Aynı ay içinde iki kez paket yükseltildi. Temsilci ne yapmalı?",
                    ("Her yükseltme için ayrı komisyon talep etmeli", f"Daha yüksek paketi esas alıp %{P.ACQUISITION_FIRST} uygulamalı",
@@ -321,8 +325,8 @@ def exam_questions():
         ],
         "ticari": [
             q(f"Temsilcinin kazandırdığı yeni müşteri {first} ile başladı; ilk dönem tahsil edildi. Komisyon?", (f"{money(pct(s, P.ACQUISITION_FIRST))} USD", f"{money(pct(s, P.ACQUISITION_LATER))} USD", "0,00 USD"), 0, f"İlk ürün aboneliğinin ilk dönemi %{P.ACQUISITION_FIRST}."),
-            q(f"Growth paketinden {top} paketine yükseltme ayında komisyon?", (f"{money(pct(p, P.UPGRADE_LATER))} USD", f"{money(pct(p, P.UPGRADE_MONTH))} USD", f"{money(pct(p - g, P.ACQUISITION_LATER))} USD"), 1, f"Yükseltme ayı %{P.UPGRADE_MONTH}."),
-            q("Temsilcinin kazandırdığı müşteriye ikinci ürün (Eğitim Growth) satıldı; ikinci dönem tahsil edildi. Komisyon?", (f"{money(pct(edu, P.SECOND_PRODUCT_FIRST))} USD", f"{money(pct(edu, P.SECOND_PRODUCT_LATER))} USD", f"{money(pct(edu, P.ACQUISITION_FIRST))} USD"), 1, f"İkinci ürün: ilk dönem %{P.SECOND_PRODUCT_FIRST}, sonraki dönemler %{P.SECOND_PRODUCT_LATER}."),
+            q(f"Growth paketinden {top} paketine yükseltme ayında komisyon?", (f"{money(pct(p, P.UPGRADE_LATER))} USD", f"{money(P.upgrade_commission_usd(g, p))} USD", "0,00 USD"), 1, f"Yükseltme ayı: matrah farkı ({money(p)} − {money(g)}) × %{P.UPGRADE_MONTH}; o ay ayrıca %{P.UPGRADE_LATER} ödenmez."),
+            q("Temsilcinin kazandırdığı müşteriye ikinci ürün (Eğitim Growth) satıldı; ilk dönem tahsil edildi. Komisyon?", ("0,00 USD", f"{money(pct(edu, P.SECOND_PRODUCT_FIRST))} USD", f"{money(pct(edu, P.ACQUISITION_FIRST))} USD"), 1, f"İkinci ürün: {P.second_product_text()}."),
             q("WhatsApp API modülü tahsilatında komisyon?", ("Komisyon dışıdır", f"%{P.ACQUISITION_LATER}", f"%{P.ACQUISITION_FIRST}"), 0, f"{WHATSAPP} komisyon dışıdır."),
         ],
         "iletisim": [

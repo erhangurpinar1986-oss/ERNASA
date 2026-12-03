@@ -1,6 +1,7 @@
-"""Acceptance tests for the commission policy of 2026-12-02 (SQLite, synthetic data; Shopier, bank and
-TCMB simulated). Rates (control.commission_policy): first product of a won customer %25, then %5;
-upgrade month %0, then %5 of the new basis; second product %0 in its first period, then %5;
+"""Acceptance tests for the commission policy EK-1 Sürüm 2 (28.11.2026; founder approval 03.12.2026) (SQLite, synthetic
+data; Shopier, bank and TCMB simulated). Rates (control.commission_policy): first product of a won customer %25, then %5;
+upgrade month %2 of the positive basis difference (no %5 that month), then %5 of the new basis; second product %5 incl.
+its first period;
 re-subscription %5; never a second %25 for the same customer. Booked commissions are never recalculated."""
 from datetime import date, datetime, timedelta, timezone
 from decimal import Decimal
@@ -111,31 +112,33 @@ def test_first_subscription_25_then_continuation_5(db):
     assert last(db)[:3] == (5, Decimal("12.50"), fixed_try_minor(Decimal("12.50"), FX))
 
 
-@pytest.mark.parametrize("old,new", [("Starter", "Growth"), ("Starter", "Business"), ("Starter", "Enterprise"),
-                                     ("Growth", "Business"), ("Growth", "Enterprise"), ("Business", "Enterprise")])
-def test_six_upgrades_zero_in_upgrade_month_then_five_percent_of_new_basis(db, old, new):
+@pytest.mark.parametrize("old,new,diff,usd", [
+    ("Starter", "Growth", "150.00", "3.00"), ("Starter", "Business", "400.00", "8.00"), ("Starter", "Enterprise", "900.00", "18.00"),
+    ("Growth", "Business", "250.00", "5.00"), ("Growth", "Enterprise", "750.00", "15.00"), ("Business", "Enterprise", "500.00", "10.00")])
+def test_six_upgrades_two_percent_of_basis_difference_then_five_percent_of_new_basis(db, old, new, diff, usd):
     cust = customer(db, 3)
     pay(db, proposal(db, cust), old, start=month(0))
     up = proposal(db, cust, "upgrade")
     pay(db, up, new, start=month(1), when=T0 + timedelta(days=31))
     rate, c_usd, amount, basis = last(db)
-    new_basis = {"Growth": "249.99", "Business": "499.99", "Enterprise": "999.99"}[new]
-    assert (rate, c_usd, amount, basis) == (0, Decimal("0.00"), 0, Decimal(new_basis))
-    assert db.execute("SELECT COUNT(*) FROM sales_commission_upgrades").fetchone()[0] == 0
+    assert (rate, basis, c_usd, amount) == (2, Decimal(diff), Decimal(usd), fixed_try_minor(Decimal(usd), FX))
+    u = db.execute("SELECT from_plan, to_plan, old_basis_usd, new_basis_usd, diff_usd, commission_usd FROM sales_commission_upgrades").fetchone()
+    assert (u["from_plan"], u["to_plan"], Decimal(str(u["diff_usd"])), Decimal(str(u["commission_usd"]))) == (old, new, Decimal(diff), Decimal(usd))
+    assert Decimal(str(u["new_basis_usd"])) - Decimal(str(u["old_basis_usd"])) == Decimal(diff)   # never %2 of the full new basis
     pay(db, up, new, start=month(2), when=T0 + timedelta(days=62))
-    usd = (Decimal(new_basis) * 5 / 100).quantize(Decimal("0.01"))
-    assert last(db)[:2] == (5, usd) and last(db)[3] == Decimal(new_basis)
+    new_basis = {"Growth": "249.99", "Business": "499.99", "Enterprise": "999.99"}[new]
+    assert last(db)[0] == 5 and last(db)[3] == Decimal(new_basis)
 
 
-def test_second_product_zero_first_period_then_five_percent_hr_flow_continuation_kept(db):
+def test_second_product_five_percent_first_and_later_months_hr_flow_continuation_kept(db):
     cust = customer(db, 4)
     hr = proposal(db, cust)
     pay(db, hr, "Starter", start=month(0))
     edu = proposal(db, cust, "addon")
     pay(db, edu, "Starter", product="education", start=month(0), method="shopier")
-    assert last(db)[:2] == (0, Decimal("0.00"))                  # ikinci ürün, ilk dönem %0
-    pay(db, edu, "Starter", product="education", start=month(1), method="shopier", when=T0 + timedelta(days=31))
     assert last(db)[:2] == (5, Decimal("3.75"))                  # Eğitim Starter 75 USD x %5
+    pay(db, edu, "Starter", product="education", start=month(1), method="shopier", when=T0 + timedelta(days=31))
+    assert last(db)[:2] == (5, Decimal("3.75"))
     pay(db, hr, "Starter", start=month(1), when=T0 + timedelta(days=31))
     assert last(db)[:2] == (5, Decimal("5.00"))                  # HR FLOW continuation unaffected
     rates = [r[0] for r in db.execute("SELECT rate FROM sales_commissions ORDER BY rowid")]
@@ -181,7 +184,7 @@ def test_fixed_try_entitlement_survives_rate_changes(db, monkeypatch):
         assert "1.269,25 TL" in page and last(db)[2] == before == 126925
 
 
-def test_duplicate_collection_blocked_and_upgrades_in_same_month_earn_nothing(db):
+def test_duplicate_collection_and_second_upgrade_in_same_month_are_blocked_or_reviewed(db):
     cust = customer(db, 8)
     order = pay(db, proposal(db, cust), "Starter", start=month(0), method="shopier")
     with db:
@@ -192,19 +195,20 @@ def test_duplicate_collection_blocked_and_upgrades_in_same_month_earn_nothing(db
     pay(db, up1, "Growth", start=month(1), when=T0 + timedelta(days=31))
     up2 = proposal(db, cust, "upgrade")
     pay(db, up2, "Business", start=month(1) + timedelta(days=10), when=T0 + timedelta(days=33))   # same month
-    assert [r[0] for r in db.execute("SELECT rate FROM sales_commissions ORDER BY rowid")] == [25, 0, 0]
-    assert db.execute("SELECT COALESCE(SUM(amount_minor),0) FROM sales_commissions WHERE rate=0").fetchone()[0] == 0
+    assert [r[0] for r in db.execute("SELECT rate FROM sales_commissions ORDER BY rowid")] == [25, 2]
+    assert db.execute("SELECT COUNT(*) FROM billing_audit WHERE event='sales_review_required'").fetchone()[0] == 1
 
 
-def test_downgrade_or_unknown_previous_package_earns_nothing_in_upgrade_month(db):
+def test_downgrade_or_unknown_previous_package_goes_to_review(db):
     cust = customer(db, 9)
     pay(db, proposal(db, cust), "Business", start=month(0))
     down = proposal(db, cust, "upgrade")
-    pay(db, down, "Starter", start=month(1), when=T0 + timedelta(days=31))
+    pay(db, down, "Starter", start=month(1), when=T0 + timedelta(days=31))          # no positive difference
     fresh = customer(db, 10)
     up_without_history = proposal(db, fresh, "upgrade")
-    pay(db, up_without_history, "Growth", start=month(0))
-    assert [r[0] for r in db.execute("SELECT rate FROM sales_commissions ORDER BY rowid")] == [25, 0, 0]
+    pay(db, up_without_history, "Growth", start=month(0))                            # previous package unknown
+    assert [r[0] for r in db.execute("SELECT rate FROM sales_commissions ORDER BY rowid")] == [25]
+    assert db.execute("SELECT COUNT(*) FROM billing_audit WHERE event='sales_review_required'").fetchone()[0] == 2
     assert db.execute("SELECT COUNT(*) FROM billing_subscriptions WHERE status='active'").fetchone()[0] == 2   # customers still served
 
 
@@ -232,12 +236,12 @@ def test_representative_isolation(db):
     assert "Müşteri 13" not in page and "$250,00" not in page
 
 
-def test_upgrade_month_row_shows_zero_on_commission_screen(db):
+def test_upgrade_row_shows_difference_on_commission_screen(db):
     cust = customer(db, 14)
     pay(db, proposal(db, cust), "Starter", start=month(0))
     pay(db, proposal(db, cust, "upgrade"), "Enterprise", start=month(1), when=T0 + timedelta(days=31))
     page = sales_http.content(app, db, (REP_A, "csrf", {"name": "D", "email": "a"}), "finance")
-    assert "Enterprise" in page and "farkı" not in page and "$0,00" in page
+    assert "%2" in page and "$18,00" in page and "Starter → Enterprise farkı" in page and "$900,00" in page
 
 
 def test_existing_commission_rows_are_never_recalculated(db):

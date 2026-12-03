@@ -19,8 +19,8 @@
 ## 3. Komisyon kuralları (USD bazlı)
 <!-- CONTROL:BEGIN kurallar -->
 - Yeni müşterinin ilk ürün aboneliği: ilk tahsil edilen dönem %25, sonraki uygun dönemler %5.
-- Paket yükseltme ayı: %0; sonraki uygun dönemler yeni paketin matrahı üzerinden %5.
-- Temsilcinin kazandırdığı müşteriye satılan ikinci ürün: ilk abonelik dönemi %0, sonraki uygun dönemler %5.
+- Paket yükseltme ayı: eski ve yeni paketin komisyon matrahları arasındaki pozitif fark üzerinden %2 (bu ay ayrıca %5 ödenmez); sonraki uygun dönemler yeni paketin matrahı üzerinden %5.
+- Temsilcinin kazandırdığı müşteriye satılan ikinci ürün: ilk abonelik dönemi dahil her uygun dönem %5.
 - Aboneliğini iptal edip yeniden başlatan müşteri (süre fark etmez): %5; aynı müşteriye ikinci kez %25 uygulanmaz.
 - Temsilcinin kazandırmadığı mevcut müşteri: %0. Özel projelerde komisyon CONTROL tarafından belirlenir.
 - Komisyon matrahı merkezi katalogdaki USD tutarıdır; ödeme kuruluşu ve banka maliyetleri ile KDV matraha dahil değildir. WhatsApp API modülleri komisyon dışıdır. Tahsilat doğrulanmadan hak ediş oluşmaz.
