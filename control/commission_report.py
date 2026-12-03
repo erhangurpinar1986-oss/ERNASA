@@ -102,6 +102,11 @@ def rows(db, actor):
                 LEFT JOIN billing_quotes q ON q.id=ch.quote_id""" if full else "")
     if upgrades:
         joins += " LEFT JOIN sales_commission_upgrades u ON u.commission_id=m.id"
+    if _has(db, "sales_collection_refunds"):
+        extra += (", (SELECT COALESCE(SUM(x.commission_reduction_minor),0) FROM sales_collection_refunds x WHERE x.collection_id=col.id) AS refund_minor"
+                  ", (SELECT COALESCE(SUM(x.commission_reduction_usd),0) FROM sales_collection_refunds x WHERE x.collection_id=col.id) AS refund_usd")
+    else:
+        extra += ", 0 AS refund_minor, 0 AS refund_usd"
     sql = f"""SELECT m.id, m.rate, m.status, m.amount_minor, m.paid_on, col.collected_on, col.held, col.net_minor,
                      p.owner_id, a.name AS rep_name, cu.name AS customer, o.title AS opportunity, {extra}
               FROM sales_commissions m JOIN sales_collections col ON col.id=m.collection_id
@@ -123,6 +128,12 @@ def rows(db, actor):
         row["held"] = bool(row["held"])
         row["status_text"] = "İade/iptal incelemesi" if row["held"] and row["status"] != "reversed" else STATUS[row["status"]]
         row["open"] = row["status"] in ("pending", "approved") and not row["held"]
+        # Partial refunds (append-only): the entitlement follows the really collected amount.
+        row["refund_minor"] = int(row.get("refund_minor") or 0)
+        row["net_minor"] = int(row["amount_minor"]) - row["refund_minor"]
+        row["recover_minor"] = row["refund_minor"] if row["status"] == "paid" else 0
+        if row["commission_usd"] is not None:
+            row["commission_usd"] = Decimal(str(row["commission_usd"])) - Decimal(str(row.get("refund_usd") or 0))
         out.append(row)
     return out
 
@@ -131,16 +142,17 @@ def by_rep(items):
     reps = {}
     for r in items:
         k = r["owner_id"]
-        s = reps.setdefault(k, {"rep": r["rep_name"] or k, "count": 0, "usd": Decimal("0"), "fixed": 0, "open": 0, "paid": 0})
+        s = reps.setdefault(k, {"rep": r["rep_name"] or k, "count": 0, "usd": Decimal("0"), "fixed": 0, "open": 0, "paid": 0, "recover": 0})
         s["count"] += 1
         if r["commission_usd"] is not None and r["status"] != "reversed":
             s["usd"] += Decimal(str(r["commission_usd"]))
         if r["status"] != "reversed":
-            s["fixed"] += int(r["amount_minor"])
+            s["fixed"] += r["net_minor"]
         if r["open"]:
-            s["open"] += int(r["amount_minor"])
+            s["open"] += r["net_minor"]
         if r["status"] == "paid":
             s["paid"] += int(r["amount_minor"])
+            s["recover"] += r["recover_minor"]
     return sorted(reps.values(), key=lambda s: s["rep"])
 
 
@@ -151,8 +163,8 @@ def by_window(items):
             continue
         s = windows.setdefault(r["window"], {"count": 0, "fixed": 0, "open": 0, "paid": 0})
         s["count"] += 1
-        s["fixed"] += int(r["amount_minor"])
-        s["open"] += int(r["amount_minor"]) if r["open"] else 0
+        s["fixed"] += r["net_minor"]
+        s["open"] += r["net_minor"] if r["open"] else 0
         s["paid"] += int(r["amount_minor"]) if r["status"] == "paid" else 0
     return sorted(windows.items(), reverse=True)
 

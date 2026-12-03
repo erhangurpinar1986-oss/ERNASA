@@ -11,7 +11,7 @@ from decimal import Decimal, ROUND_HALF_UP
 
 from .billing_catalog import EDUCATION, HR_FLOW, commission_usd, fixed_try_minor, sale_price_usd  # noqa: F401
 
-POLICY_ID = "2026-12-03"
+POLICY_ID = "2026-12-03b"
 CONTRACT_ANNEX = "EK-1 Sürüm 2 (28.11.2026)"
 
 # Oranlar (yüzde) — 28.11.2026 tarihli EK-1 Sürüm 2; kurucu onayı 03.12.2026 (önceki %0 talimatları iptal).
@@ -22,7 +22,9 @@ UPGRADE_MONTH = 2           # paket yükseltme ayı: eski → yeni paket komisyo
 UPGRADE_LATER = 5           # yükseltme sonrası uygun dönemler (yeni paketin matrahı); yükseltme ayında ayrıca ödenmez
 SECOND_PRODUCT_FIRST = 5    # aynı müşterinin ikinci ürünü: ilk abonelik dönemi dahil
 SECOND_PRODUCT_LATER = 5    # ikinci ürünün sonraki uygun dönemleri
-RESUBSCRIPTION = 5          # iptal sonrası yeniden abonelik (mevcut CONTROL kuralı; süre fark etmez)
+REACQUISITION_FIRST = 25    # kurucu kuralı 03.12.2026: önceki abonelik gerçekten sona ermiş, müşteri farklı takvim ayında
+                            # yeniden kazanılmış → ilk tahsilat; sonraki dönemler ACQUISITION_LATER
+RESUBSCRIPTION = 5          # aynı takvim ayında iptal-yeniden abonelik, aktif aboneliğin uzatılması, kesintisiz devam
 EXISTING_CUSTOMER = 0       # temsilcinin kazandırmadığı (mevcut) müşteri
 EXCLUDED_MODULES = ("WhatsApp API modülleri",)
 EXAMPLE_FX = Decimal("50.77")   # eğitim örneklerindeki temsilî TCMB satış kuru (kesin hak ediş değildir)
@@ -77,24 +79,32 @@ def _rules():
         f"Yeni müşterinin ilk ürün aboneliği: ilk tahsil edilen dönem {pct(ACQUISITION_FIRST)}, sonraki uygun dönemler {pct(ACQUISITION_LATER)}.",
         f"Paket yükseltme ayı: {upgrade_month_text()}; sonraki uygun dönemler yeni paketin matrahı üzerinden {pct(UPGRADE_LATER)}.",
         f"Temsilcinin kazandırdığı müşteriye satılan ikinci ürün: {second_product_text()}.",
-        f"Aboneliğini iptal edip yeniden başlatan müşteri (süre fark etmez): {pct(RESUBSCRIPTION)}; aynı müşteriye ikinci kez "
-        f"{pct(ACQUISITION_FIRST)} uygulanmaz.",
+        f"Yeniden abonelik: önceki abonelik gerçekten sona ermiş ve müşteri farklı bir takvim ayında (Türkiye saati) yeniden "
+        f"kazanılmışsa ilk tahsilat {pct(REACQUISITION_FIRST)}, sonraki dönemler {pct(ACQUISITION_LATER)}. Aynı takvim ayında iptal ve "
+        f"yeniden abonelik yeni satış sayılmaz ({pct(RESUBSCRIPTION)}); aktif aboneliğin uzatılması ve kesintisiz yenileme "
+        f"{pct(RESUBSCRIPTION)}. Bu gerçek yeniden kazanım dışında aynı müşteriye ikinci kez {pct(ACQUISITION_FIRST)} uygulanmaz.",
         f"Temsilcinin kazandırmadığı mevcut müşteri: {pct(EXISTING_CUSTOMER)}. Özel projelerde komisyon CONTROL tarafından belirlenir.",
         "Komisyon matrahı merkezi katalogdaki USD tutarıdır; ödeme kuruluşu ve banka maliyetleri ile KDV matraha dahil değildir. "
         f"{EXCLUDED_MODULES[0]} komisyon dışıdır. Tahsilat doğrulanmadan hak ediş oluşmaz.",
+        "Kısmi iadede komisyon ve başarı primi matrahı gerçek tahsilat tutarına göre düzeltilir; önceki kayıtlar silinmez.",
+        "Aylık başarı primi normal komisyondan bağımsız ek kazançtır (kilitli tarife, yürürlük 01.01.2027); kuralları "
+        "CONTROL › Başarı primi sekmesindedir. Eski 60 günlük kampanya kapalıdır.",
     )
 
 
 def _short():
     return (f"Komisyon (USD): ilk ürün {pct(ACQUISITION_FIRST)}, sonraki dönemler {pct(ACQUISITION_LATER)} · paket yükseltme ayı "
             f"matrah farkı × {pct(UPGRADE_MONTH)}, sonra yeni paket × {pct(UPGRADE_LATER)} · ikinci ürün {second_product_text()} · "
-            f"yeniden abonelik {pct(RESUBSCRIPTION)} · {EXCLUDED_MODULES[0]} komisyon dışı.")
+            f"farklı ayda gerçek yeniden kazanım {pct(REACQUISITION_FIRST)}, aynı ay içinde iptal-yeniden abonelik {pct(RESUBSCRIPTION)} · "
+            f"{EXCLUDED_MODULES[0]} komisyon dışı.")
 
 
 def _contract_rates():
     return (f"ilk ürün aboneliğinin ilk dönemi {pct(ACQUISITION_FIRST)}, sonraki dönemler {pct(ACQUISITION_LATER)}; paket yükseltme ayı "
             f"{upgrade_month_text()}, sonrası yeni paketin matrahı üzerinden {pct(UPGRADE_LATER)}; ikinci ürün {second_product_text()}; "
-            f"yeniden abonelik {pct(RESUBSCRIPTION)}; özel projelerde CONTROL kararı.")
+            f"önceki aboneliği gerçekten sona ermiş müşterinin farklı takvim ayında yeniden kazanılmasında ilk tahsilat "
+            f"{pct(REACQUISITION_FIRST)}, sonrası {pct(ACQUISITION_LATER)}; aynı ay içinde iptal-yeniden abonelik {pct(RESUBSCRIPTION)}; "
+            f"kısmi iadede komisyon gerçek tahsilata göre düzeltilir; özel projelerde CONTROL kararı.")
 
 
 def _simulation():
@@ -106,7 +116,8 @@ def _simulation():
         {"id": "upgrade_later", "label": "Yükseltme sonrası uygun dönem (yeni paket)", "rate": UPGRADE_LATER, "basis": "plan"},
         {"id": "second_product_first", "label": "İkinci ürün · ilk abonelik dönemi", "rate": SECOND_PRODUCT_FIRST, "basis": "plan"},
         {"id": "second_product_later", "label": "İkinci ürün · sonraki uygun dönem", "rate": SECOND_PRODUCT_LATER, "basis": "plan"},
-        {"id": "resubscription", "label": "İptal sonrası yeniden abonelik", "rate": RESUBSCRIPTION, "basis": "plan"},
+        {"id": "reacquisition", "label": "Sona ermiş abonelik · farklı ayda yeniden kazanım (ilk tahsilat)", "rate": REACQUISITION_FIRST, "basis": "plan"},
+        {"id": "resubscription", "label": "Aynı ay içinde iptal-yeniden abonelik / aktif aboneliğin uzatılması", "rate": RESUBSCRIPTION, "basis": "plan"},
         {"id": "existing_customer", "label": "Temsilcinin kazandırmadığı mevcut müşteri", "rate": EXISTING_CUSTOMER, "basis": "plan"},
         {"id": "excluded_module", "label": EXCLUDED_MODULES[0], "rate": None, "basis": "none"},
         {"id": "project", "label": "Tek seferlik özel proje (CONTROL kararı)", "rate": None, "basis": "none"},
@@ -153,7 +164,8 @@ def calculation_examples(fx=EXAMPLE_FX):
         ("Yükseltmeden sonraki ay (Growth)", g, UPGRADE_LATER),
         ("HR FLOW müşterisine ikinci ürün Eğitim Starter, ilk ay", edu, SECOND_PRODUCT_FIRST),
         ("İkinci ürün Eğitim Starter, sonraki ay", edu, SECOND_PRODUCT_LATER),
-        ("İptalden 1 yıl sonra yeniden Starter", s, RESUBSCRIPTION),
+        ("Aynı ay içinde iptal edip yeniden Starter", s, RESUBSCRIPTION),
+        ("Aboneliği sona erdikten sonra farklı ayda yeniden Starter (ilk tahsilat)", s, REACQUISITION_FIRST),
     )
     out = []
     for label, basis, rate in rows:
@@ -170,5 +182,5 @@ def fingerprint():
     """Politika + katalog parmak izi; içerik önbellekleri bu değer değişince yenilenir."""
     import hashlib
     raw = repr((POLICY_ID, ACQUISITION_FIRST, ACQUISITION_LATER, UPGRADE_MONTH, UPGRADE_LATER, SECOND_PRODUCT_FIRST,
-                SECOND_PRODUCT_LATER, RESUBSCRIPTION, EXISTING_CUSTOMER, EXCLUDED_MODULES, HR_FLOW, EDUCATION))
+                SECOND_PRODUCT_LATER, REACQUISITION_FIRST, RESUBSCRIPTION, EXISTING_CUSTOMER, EXCLUDED_MODULES, HR_FLOW, EDUCATION))
     return hashlib.sha256(raw.encode()).hexdigest()[:16]
