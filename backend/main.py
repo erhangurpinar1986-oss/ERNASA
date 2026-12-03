@@ -7,6 +7,7 @@ import academy_audio
 import academy_assignments
 import academy_video
 import academy_results
+import boru_product_api
 import ernasa_training
 import candidate_experience
 import ats
@@ -233,6 +234,8 @@ import academy_v10  # noqa: E402  V10: bayrak kapalıyken uç noktalar 404 döne
 import academy_v10_lab
 app.include_router(academy_v10_lab.router)  # /v10/lab ve /v10/plan, genel /v10/{kind} yolundan önce
 app.include_router(academy_v10.router)
+if boru_product_api.router is not None:  # BÖRÜ salt okunur toplam API'si (varsayılan kapalı)
+    app.include_router(boru_product_api.router)
 
 
 @app.exception_handler(AIBusyError)
