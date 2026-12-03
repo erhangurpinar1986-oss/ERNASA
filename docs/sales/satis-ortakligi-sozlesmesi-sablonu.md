@@ -34,8 +34,11 @@ Growth 249,99 USD; Business 499,99 USD; PRO 999,99 USD.
 - paket yükseltme ayında, eski ve yeni paketin USD komisyon matrahları arasındaki pozitif fark üzerinden %2
   (yeni paketin toplam matrahı üzerinden değil); sonraki uygun dönemlerde yeni paketin matrahı üzerinden %5,
 - kazandırılan müşteriye sonradan satılan ayrı ürün aboneliklerinde ilk tahsil edilen dönemden itibaren %5,
-- aboneliğini iptal edip yeniden başlatan müşteride, aradan geçen süreden bağımsız olarak %5,
-- aynı müşteri için ikinci kez %25 müşteri kazanım komisyonu uygulanmaz; müşteri kimliği vergi numarası, ERNASA
+- yeniden abonelikte: önceki abonelik gerçekten sona ermiş ve müşteri farklı bir takvim ayında (Türkiye saati)
+  yeniden kazanılmışsa ilk tahsil edilen dönemde %25, sonraki dönemlerde %5; aynı takvim ayında iptal edilip yeniden
+  başlatılan abonelik yeni satış sayılmaz ve %5 uygulanır; aktif aboneliğin uzatılması ve kesintisiz yenilemeler %5'tir,
+- bu gerçek yeniden kazanım dışında aynı müşteri için ikinci kez %25 müşteri kazanım komisyonu uygulanmaz; yapay
+  iptal, mükerrer satış ve komisyon manipülasyonu hak ediş doğurmaz; müşteri kimliği vergi numarası, ERNASA
   firma kaydı ve doğrulanmış sahiplik geçmişiyle belirlenir; yeni müşteri kaydı, fırsat veya abonelik numarası
   geçmişi sıfırlamaz,
 - ERNASA'nın mevcut müşterisi için %0; WhatsApp API modülleri komisyon dışıdır,
@@ -112,7 +115,34 @@ ERNASA: ____________________  Satış Ortağı: ____________________
 | Starter → Growth yükseltme ayı | 150,00 × %2 = 3,00 | 152,31 |
 | Yükseltmeden sonraki ay (Growth) | 249,99 × %5 = 12,50 | 634,63 |
 | HR FLOW müşterisine Eğitim Starter (75 USD), ilk ay | 75,00 × %5 = 3,75 | 190,39 |
-| İptalden 1 yıl sonra yeniden Starter | 99,99 × %5 = 5,00 | 253,85 |
+| Aynı ay içinde iptal edip yeniden Starter | 99,99 × %5 = 5,00 | 253,85 |
+| Aboneliği sona erdikten sonra farklı bir ayda yeniden Starter (ilk tahsilat) | 99,99 × %25 = 25,00 | 1.269,25 |
 
 USD komisyon iki ondalık basamağa yuvarlanır (yarım ve üzeri yukarı); TL karşılığı satıştaki TCMB USD döviz satış
 kuru ile hesaplanıp kuruşa yuvarlanır. Ödeme günündeki kur değişikliği kesinleşen TL tutarını etkilemez.
+
+
+## Ek-2 – Aylık başarı primi (kurucu onayı 03.12.2026, kilitli tarife)
+| Aylık uygun satış matrahı | Başarı primi |
+|---|---:|
+| 0,00 USD – 499,99 USD | 0,00 USD |
+| 500,00 USD – 999,99 USD | 25,00 USD |
+| 1.000,00 USD – 1.999,99 USD | 50,00 USD |
+| 2.000,00 USD – 2.999,99 USD | 100,00 USD |
+| 3.000,00 USD – 3.999,99 USD | 150,00 USD |
+| 4.000,00 USD – 4.999,99 USD | 250,00 USD |
+| 5.000,00 USD – 9.999,99 USD | 500,00 USD |
+| 10.000,00 USD – 14.999,99 USD | 750,00 USD |
+| 15.000,00 USD – 19.999,99 USD | 1.000,00 USD |
+| 20.000,00 USD ve üzeri | 1.500,00 USD |
+
+- Başarı primi kalıcı bir kazanç modelidir: bitiş tarihi yoktur, satış ortaklığı sözleşmesi yürürlükte olduğu sürece geçerlidir.
+- Normal komisyonlardan bağımsız ek kazançtır; normal komisyon kuralları değişmez.
+- Her takvim ayında sıfırlanır (Türkiye saati); yalnız ulaşılan en yüksek kademe uygulanır, primler birikimli değildir.
+- Matrah: ay içinde tahsil edilmiş ve iade edilmemiş uygun yeni satışların USD komisyon matrahı (KDV, banka ve ödeme sağlayıcısı maliyetleri hariç; kısmi iadede gerçek tahsilata göre düzeltilir). Yenilemeler dahil değildir.
+- Uygun yeni satış: yeni müşterinin ilk aboneliği ve önceki aboneliği gerçekten sona ermiş müşterinin farklı bir takvim ayında yeniden kazanılması. Aynı ay içinde iptal ve yeniden abonelik yeni satış sayılmaz.
+- Prim ay kapandıktan sonra CONTROL tarafından tahakkuk ettirilir; aynı ay için ikinci prim ödenmez. Sözleşme süresince usulüne uygun kazanılmış hak edişler korunur.
+- Eşleşen satış türleri: yeni müşterinin ilk aboneliği ve gerçek yeniden kazanım. İkinci ürün, paket yükseltme farkı ve
+  özel proje gelirlerinin başarı primine dahil olup olmayacağı kurucu kararı bekler; karar verilene kadar bu satışların
+  bulunduğu ay tahakkuk ettirilmez.
+- Sales Hub'da ay içindeki prim **tahminidir**; prim ay kapandıktan sonra CONTROL tahakkuku ve onayıyla kesinleşir.

@@ -20,13 +20,44 @@
 - Yeni müşterinin ilk uygun ürün aboneliği: ilk tahsil edilen dönem **%25**, sonraki uygun dönemler **%5**.
 - Paket yükseltme ayı: eski ve yeni paket USD matrah **farkının %2'si**; sonraki dönemler yeni matrahın **%5'i**.
 - Kazandırılan müşteriye sonradan satılan **ayrı ürün** abonelikleri: ilk aydan itibaren **%5**.
-- İptal sonrası **yeniden abonelik**: süre ne olursa olsun **%5**.
-- Aynı müşteriye **ikinci kez %25 uygulanmaz**; yeni müşteri kaydı, fırsat veya abonelik numarası geçmişi sıfırlamaz.
+- **Yeniden abonelik:** önceki abonelik gerçekten sona ermiş ve müşteri **farklı bir takvim ayında** yeniden
+  kazanılmışsa ilk tahsilat **%25**, sonrası **%5**. **Aynı takvim ayında** iptal ve yeniden abonelik yeni satış sayılmaz
+  (**%5**, başarı primine girmez). Aktif aboneliğin uzatılması ve kesintisiz yenilemeler **%5**'tir. Türkiye saati esastır.
+  Eski fırsatın ödeme bağlantısıyla yeniden kazanım otomatik hak ediş oluşturmaz; yeni fırsat ve teklif açın.
+- Bu gerçek yeniden kazanım dışında aynı müşteriye **ikinci kez %25 uygulanmaz**; yeni müşteri kaydı, fırsat veya
+  abonelik numarası geçmişi sıfırlamaz.
+- **Kısmi iade:** komisyon ve başarı primi matrahı gerçek tahsilat tutarına göre düzeltilir; önceki kayıtlar silinmez.
 - KDV ve fiyata dahil ödeme sistemi maliyeti matraha dahil değildir; WhatsApp API modülleri komisyon dışıdır.
 - Komisyon USD olarak iki haneye yuvarlanır, TL hak ediş müşterinin satış işleminde uygulanan TCMB USD döviz satış
   kuruyla tahsilat doğrulandığında kesinleşir. Sonraki kur değişiklikleri tutarı değiştirmez.
 - Ödeme: tahsilatı izleyen ayın 1–15'i arasında, TL olarak, CONTROL onayıyla.
 - Belirsiz durumlar (indirimli/kısmi yükseltme, aynı ay içinde birden fazla yükseltme, önceki paket belirlenemiyorsa)
   otomatik hak ediş oluşturmaz; CONTROL incelemesine alınır.
+
+
+## Aylık başarı primi (kurucu onayı 03.12.2026, kilitli tarife)
+| Aylık uygun satış matrahı | Başarı primi |
+|---|---:|
+| 0,00 USD – 499,99 USD | 0,00 USD |
+| 500,00 USD – 999,99 USD | 25,00 USD |
+| 1.000,00 USD – 1.999,99 USD | 50,00 USD |
+| 2.000,00 USD – 2.999,99 USD | 100,00 USD |
+| 3.000,00 USD – 3.999,99 USD | 150,00 USD |
+| 4.000,00 USD – 4.999,99 USD | 250,00 USD |
+| 5.000,00 USD – 9.999,99 USD | 500,00 USD |
+| 10.000,00 USD – 14.999,99 USD | 750,00 USD |
+| 15.000,00 USD – 19.999,99 USD | 1.000,00 USD |
+| 20.000,00 USD ve üzeri | 1.500,00 USD |
+
+- Başarı primi kalıcı bir kazanç modelidir: bitiş tarihi yoktur, satış ortaklığı sözleşmesi yürürlükte olduğu sürece geçerlidir.
+- Normal komisyonlardan bağımsız ek kazançtır; normal komisyon kuralları değişmez.
+- Her takvim ayında sıfırlanır (Türkiye saati); yalnız ulaşılan en yüksek kademe uygulanır, primler birikimli değildir.
+- Matrah: ay içinde tahsil edilmiş ve iade edilmemiş uygun yeni satışların USD komisyon matrahı (KDV, banka ve ödeme sağlayıcısı maliyetleri hariç; kısmi iadede gerçek tahsilata göre düzeltilir). Yenilemeler dahil değildir.
+- Uygun yeni satış: yeni müşterinin ilk aboneliği ve önceki aboneliği gerçekten sona ermiş müşterinin farklı bir takvim ayında yeniden kazanılması. Aynı ay içinde iptal ve yeniden abonelik yeni satış sayılmaz.
+- Prim ay kapandıktan sonra CONTROL tarafından tahakkuk ettirilir; aynı ay için ikinci prim ödenmez. Sözleşme süresince usulüne uygun kazanılmış hak edişler korunur.
+- Eşleşen satış türleri: yeni müşterinin ilk aboneliği ve gerçek yeniden kazanım. İkinci ürün, paket yükseltme farkı ve
+  özel proje gelirlerinin başarı primine dahil olup olmayacağı kurucu kararı bekler; karar verilene kadar bu satışların
+  bulunduğu ay tahakkuk ettirilmez.
+- Sales Hub'da ay içindeki prim **tahminidir**; prim ay kapandıktan sonra CONTROL tahakkuku ve onayıyla kesinleşir.
 
 Tablolar ve örnekler: `docs/sales/satis-ortakligi-sozlesmesi-sablonu.md` Ek-1 ve Sales Hub › Satış kaynakları.

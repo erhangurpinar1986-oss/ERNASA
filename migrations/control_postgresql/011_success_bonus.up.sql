@@ -1,6 +1,58 @@
--- Monthly success bonus (kurucu onayı 03.12.2026). Additive and idempotent (re-run at every CONTROL start).
--- No existing table or row is changed. One active bonus per representative and month (partial unique index);
--- a reversed bonus stays as history and a new revision may be accrued. Counted collections are snapshotted.
+-- Monthly success bonus + re-acquisition rule + partial refunds (kurucu onayı 03.12.2026).
+-- Additive and idempotent (re-run at every CONTROL start). No existing table or row is changed.
+-- Financial history is append-only: snapshots, payments, offsets, re-acquisitions and refunds are never
+-- updated or deleted (trigger). One active bonus per representative and month (partial unique index);
+-- a reversed bonus stays as history and its payments stay with the month, so a re-accrual only pays the
+-- difference.
+
+-- Sale type of every subscription booked from now on, decided once at its first collection (append-only).
+-- Bonus eligibility reads this explicit type, never the commission rate alone. A genuine re-acquisition
+-- (previous subscription of the product really ended, re-won in another calendar month) earns %25 again;
+-- at most one per customer, product and month.
+CREATE TABLE IF NOT EXISTS ernasa_control.sales_subscription_types (
+    subscription_id TEXT PRIMARY KEY REFERENCES ernasa_control.sales_subscriptions(id),
+    customer_id TEXT NOT NULL REFERENCES ernasa_control.sales_customers(id),
+    product TEXT NOT NULL,
+    sale_type TEXT NOT NULL CHECK (sale_type IN ('acquisition', 'reacquisition', 'resubscription', 'second_product',
+                                                 'upgrade', 'existing', 'manual')),
+    collected_month TEXT NOT NULL CHECK (length(collected_month) = 7),
+    previous_period_end TEXT,
+    created_at BIGINT NOT NULL
+);
+CREATE UNIQUE INDEX IF NOT EXISTS sales_one_reacquisition_per_month
+    ON ernasa_control.sales_subscription_types(customer_id, product, collected_month) WHERE sale_type = 'reacquisition';
+CREATE OR REPLACE TRIGGER sales_subscription_types_immutable
+BEFORE UPDATE OR DELETE ON ernasa_control.sales_subscription_types
+FOR EACH ROW EXECUTE FUNCTION ernasa_control.sales_reject_history_mutation();
+
+-- Partial refunds: commission and bonus basis follow the real collected amount; nothing is deleted.
+CREATE TABLE IF NOT EXISTS ernasa_control.sales_collection_refunds (
+    id TEXT PRIMARY KEY,
+    collection_id TEXT NOT NULL REFERENCES ernasa_control.sales_collections(id),
+    seq INTEGER NOT NULL CHECK (seq > 0),
+    refunded_minor BIGINT NOT NULL CHECK (refunded_minor > 0),
+    basis_reduction_usd NUMERIC(12, 2) CHECK (basis_reduction_usd >= 0),
+    commission_reduction_minor BIGINT NOT NULL CHECK (commission_reduction_minor >= 0),
+    commission_reduction_usd NUMERIC(12, 2) CHECK (commission_reduction_usd >= 0),
+    reason TEXT NOT NULL,
+    actor_id TEXT NOT NULL,
+    stamp TEXT NOT NULL,
+    UNIQUE (collection_id, seq)
+);
+CREATE OR REPLACE TRIGGER sales_collection_refunds_immutable
+BEFORE UPDATE OR DELETE ON ernasa_control.sales_collection_refunds
+FOR EACH ROW EXECUTE FUNCTION ernasa_control.sales_reject_history_mutation();
+
+CREATE TABLE IF NOT EXISTS ernasa_control.sales_success_bonus_settings (
+    key TEXT PRIMARY KEY,
+    value TEXT NOT NULL,
+    set_by TEXT NOT NULL,
+    set_at BIGINT NOT NULL
+);
+CREATE OR REPLACE TRIGGER sales_success_bonus_settings_immutable
+BEFORE UPDATE OR DELETE ON ernasa_control.sales_success_bonus_settings
+FOR EACH ROW EXECUTE FUNCTION ernasa_control.sales_reject_history_mutation();
+
 CREATE TABLE IF NOT EXISTS ernasa_control.sales_success_bonuses (
     id TEXT PRIMARY KEY,
     owner_id TEXT NOT NULL,
@@ -33,4 +85,27 @@ CREATE TABLE IF NOT EXISTS ernasa_control.sales_success_bonus_items (
 );
 CREATE OR REPLACE TRIGGER sales_success_bonus_items_immutable
 BEFORE UPDATE OR DELETE ON ernasa_control.sales_success_bonus_items
+FOR EACH ROW EXECUTE FUNCTION ernasa_control.sales_reject_history_mutation();
+
+-- Payment ledger per representative and month: payments (+) and offsets (+/-, always in pairs).
+-- outstanding(month) = active bonus - SUM(amount_usd); negative = overpayment awaiting offset.
+CREATE TABLE IF NOT EXISTS ernasa_control.sales_success_bonus_payments (
+    id TEXT PRIMARY KEY,
+    owner_id TEXT NOT NULL,
+    company_id BIGINT NOT NULL,
+    month TEXT NOT NULL CHECK (length(month) = 7),
+    bonus_id TEXT REFERENCES ernasa_control.sales_success_bonuses(id),
+    kind TEXT NOT NULL CHECK (kind IN ('payment', 'offset')),
+    amount_usd NUMERIC(12, 2) NOT NULL CHECK (amount_usd <> 0 AND (kind = 'offset' OR amount_usd > 0)),
+    counter_month TEXT,
+    reference TEXT NOT NULL UNIQUE,
+    reason TEXT NOT NULL,
+    actor_id TEXT NOT NULL,
+    created_at BIGINT NOT NULL,
+    FOREIGN KEY (company_id, owner_id) REFERENCES ernasa_control.sales_accounts(company_id, id)
+);
+CREATE INDEX IF NOT EXISTS sales_success_bonus_payments_month
+    ON ernasa_control.sales_success_bonus_payments(owner_id, month);
+CREATE OR REPLACE TRIGGER sales_success_bonus_payments_immutable
+BEFORE UPDATE OR DELETE ON ernasa_control.sales_success_bonus_payments
 FOR EACH ROW EXECUTE FUNCTION ernasa_control.sales_reject_history_mutation();

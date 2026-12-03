@@ -101,6 +101,11 @@ def rows(db, actor):
                 LEFT JOIN billing_quotes q ON q.id=ch.quote_id""" if full else "")
     if upgrades:
         joins += " LEFT JOIN sales_commission_upgrades u ON u.commission_id=m.id"
+    if _has(db, "sales_collection_refunds"):
+        extra += (", (SELECT COALESCE(SUM(x.commission_reduction_minor),0) FROM sales_collection_refunds x WHERE x.collection_id=col.id) AS refund_minor"
+                  ", (SELECT COALESCE(SUM(x.commission_reduction_usd),0) FROM sales_collection_refunds x WHERE x.collection_id=col.id) AS refund_usd")
+    else:
+        extra += ", 0 AS refund_minor, 0 AS refund_usd"
     sql = f"""SELECT m.id, m.rate, m.status, m.amount_minor, m.paid_on, col.collected_on, col.held, col.net_minor,
                      p.owner_id, a.name AS rep_name, cu.name AS customer, o.title AS opportunity, {extra}
               FROM sales_commissions m JOIN sales_collections col ON col.id=m.collection_id
@@ -122,6 +127,12 @@ def rows(db, actor):
         row["held"] = bool(row["held"])
         row["status_text"] = "İade/iptal incelemesi" if row["held"] and row["status"] != "reversed" else STATUS[row["status"]]
         row["open"] = row["status"] in ("pending", "approved") and not row["held"]
+        # Partial refunds (append-only): the entitlement follows the really collected amount.
+        row["refund_minor"] = int(row.get("refund_minor") or 0)
+        row["net_minor"] = int(row["amount_minor"]) - row["refund_minor"]
+        row["recover_minor"] = row["refund_minor"] if row["status"] == "paid" else 0
+        if row["commission_usd"] is not None:
+            row["commission_usd"] = Decimal(str(row["commission_usd"])) - Decimal(str(row.get("refund_usd") or 0))
         out.append(row)
     return out
 
@@ -130,16 +141,17 @@ def by_rep(items):
     reps = {}
     for r in items:
         k = r["owner_id"]
-        s = reps.setdefault(k, {"rep": r["rep_name"] or k, "count": 0, "usd": Decimal("0"), "fixed": 0, "open": 0, "paid": 0})
+        s = reps.setdefault(k, {"rep": r["rep_name"] or k, "count": 0, "usd": Decimal("0"), "fixed": 0, "open": 0, "paid": 0, "recover": 0})
         s["count"] += 1
         if r["commission_usd"] is not None and r["status"] != "reversed":
             s["usd"] += Decimal(str(r["commission_usd"]))
         if r["status"] != "reversed":
-            s["fixed"] += int(r["amount_minor"])
+            s["fixed"] += r["net_minor"]
         if r["open"]:
-            s["open"] += int(r["amount_minor"])
+            s["open"] += r["net_minor"]
         if r["status"] == "paid":
             s["paid"] += int(r["amount_minor"])
+            s["recover"] += r["recover_minor"]
     return sorted(reps.values(), key=lambda s: s["rep"])
 
 
@@ -150,8 +162,8 @@ def by_window(items):
             continue
         s = windows.setdefault(r["window"], {"count": 0, "fixed": 0, "open": 0, "paid": 0})
         s["count"] += 1
-        s["fixed"] += int(r["amount_minor"])
-        s["open"] += int(r["amount_minor"]) if r["open"] else 0
+        s["fixed"] += r["net_minor"]
+        s["open"] += r["net_minor"] if r["open"] else 0
         s["paid"] += int(r["amount_minor"]) if r["status"] == "paid" else 0
     return sorted(windows.items(), reverse=True)
 
@@ -167,13 +179,17 @@ POLICY_RULES = (
     "Paket yükseltme ayı: eski ve yeni paketin USD komisyon matrahı farkı üzerinden %2 (yeni paketin tamamı üzerinden değil); "
     "sonraki uygun dönemler yeni paketin matrahı üzerinden %5.",
     "Temsilcinin kazandırdığı müşteriye sonradan satılan ayrı ürün abonelikleri: ilk tahsil edilen dönemden itibaren %5.",
-    "Aboneliğini iptal edip yeniden başlatan müşteri (30 gün, 60 gün, 6 ay, 1 yıl… süre fark etmez): %5.",
-    "Aynı müşteriye ikinci kez %25 müşteri kazanım komisyonu uygulanmaz.",
+    "Yeniden abonelik (kurucu kuralı 03.12.2026): önceki abonelik gerçekten sona ermiş ve müşteri farklı bir takvim ayında "
+    "yeniden kazanılmışsa ilk tahsilat %25, sonraki dönemler %5. Aynı takvim ayında iptal ve yeniden abonelik yeni satış "
+    "sayılmaz (%5); aktif aboneliğin uzatılması ve kesintisiz yenilemeler %5'tir. Türkiye saati esas alınır.",
+    "Bu gerçek yeniden kazanım dışında aynı müşteriye ikinci kez %25 müşteri kazanım komisyonu uygulanmaz.",
+    "Kısmi iadede komisyon ve başarı primi matrahı gerçek tahsilat tutarına göre düzeltilir; önceki kayıtlar silinmez.",
     "Komisyon matrahları ve oranları USD bazındadır; KDV ve fiyata dahil ödeme sistemi maliyetleri matraha dahil değildir. "
     "WhatsApp API modülleri komisyon dışıdır. Tahsilat doğrulanmadan hak ediş oluşmaz.",
 )
 POLICY_SHORT = ("Komisyon (USD): ilk ürün aboneliği %25, sonraki dönemler %5 · paket yükseltme ayı matrah farkının %2'si, "
-                "sonra %5 · ayrı ürün ve yeniden abonelik %5 · aynı müşteriye ikinci kez %25 yok.")
+                "sonra %5 · ayrı ürün %5 · gerçekten sona ermiş aboneliğin farklı ayda yeniden kazanılması %25, aynı ay içinde iptal-yeniden "
+                "abonelik %5 · kesintisiz yenileme %5.")
 
 
 def upgrade_examples():

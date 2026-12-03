@@ -54,7 +54,7 @@ def test_commission_content_follows_founder_rules_and_central_catalog():
     assert [p["name"] for p in catalog["hr_flow"]] == ["Starter", "Growth", "Business", "Enterprise"]
     rates = {r["id"]: r["rate"] for r in catalog["rules"]}
     assert rates == {"new_first": 25, "new_next": 5, "upgrade_month": 0, "upgrade_next": 5, "second_first": 0,
-                     "second_next": 5, "resubscribe": 5, "whatsapp": None, "project": None}
+                     "second_next": 5, "resubscribe_rewon": 25, "resubscribe_same_month": 5, "whatsapp": None, "project": None}
     faq = " ".join(a for _, a in catalog["faq"])
     assert "%0" in faq and "WhatsApp API modülleri hiçbir dönemde" in faq and "%2" not in faq.replace("%25", "")
     for q in content.exam_questions():

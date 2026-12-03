@@ -25,13 +25,15 @@ RULES = (
     {"id": "upgrade_next", "label": "Yükseltme sonrası uygun dönemler (yeni paket matrahı)", "rate": 5},
     {"id": "second_first", "label": "İkinci ürün · ilk abonelik dönemi", "rate": 0},
     {"id": "second_next", "label": "İkinci ürün · sonraki uygun dönemler", "rate": 5},
-    {"id": "resubscribe", "label": "İptal sonrası yeniden abonelik (süre fark etmez)", "rate": 5},
+    {"id": "resubscribe_rewon", "label": "Yeniden abonelik · önceki abonelik sona ermiş, farklı takvim ayında yeniden kazanım (ilk tahsilat)", "rate": 25},
+    {"id": "resubscribe_same_month", "label": "Aynı takvim ayında iptal ve yeniden abonelik / aktif aboneliğin uzatılması", "rate": 5},
     {"id": "whatsapp", "label": "WhatsApp API modülleri", "rate": None},
     {"id": "project", "label": "Tek seferlik özel proje", "rate": None},
 )
 RULE_TEXT = ("Yeni müşteri: ilk uygun abonelik dönemi %25, devam eden uygun dönemler %5 · Paket yükseltme ayı %0, "
              "sonraki uygun dönemler yeni paket üzerinden %5 · İkinci ürün: ilk abonelik dönemi %0, sonraki uygun "
-             "dönemler %5 · İptal sonrası yeniden abonelik %5 · WhatsApp API modülleri komisyon dışıdır · "
+             "dönemler %5 · Gerçekten sona ermiş aboneliğin farklı takvim ayında yeniden kazanılması: ilk tahsilat %25, sonrası %5; "
+             "aynı ay içinde iptal-yeniden abonelik %5 · WhatsApp API modülleri komisyon dışıdır · "
              "Tahsilat doğrulanmadan hak ediş oluşmaz.")
 # Merkezi katalog / onaylı ödeme motoru ile Akademi kuralları arasındaki çelişkiler (raporlanır, otomatik düzeltilmez).
 CATALOG_CONFLICTS = (
@@ -73,7 +75,8 @@ def faq_entries():
         ["Yeni müşteri aboneliği için komisyon?",
          f"Yeni müşterinin ilk uygun abonelik döneminde USD komisyon matrahı üzerinden %25 (ör. Starter {money(s)} × %25 = "
          f"{money(pct(s, 25))} USD), devam eden uygun dönemlerde %5 ({money(pct(s, 5))} USD). TL hak ediş satıştaki TCMB "
-         "kuruyla sabitlenir; aynı müşteriye ikinci kez %25 uygulanmaz."],
+         "kuruyla sabitlenir; gerçek yeniden kazanım (önceki abonelik sona ermiş, farklı takvim ayı) dışında aynı müşteriye "
+         "ikinci kez %25 uygulanmaz."],
         ["Mevcut müşteriyi üst pakete çıkarınca komisyon?",
          f"Paket yükseltme ayında komisyon %0’dır. Sonraki uygun dönemlerde yeni paketin matrahı üzerinden %5 uygulanır "
          f"(ör. Starter → Enterprise: yükseltme ayı 0,00 USD, sonraki dönem {money(pct(p, 5))} USD)."],
@@ -135,23 +138,27 @@ def _commission_lessons():
         },
         "komisyon-devam": {
             "title": "Devam eden dönemler, ikinci ürün ve yeniden abonelik",
-            "summary": "Devam eden uygun dönemler %5 · ikinci ürünün ilk dönemi %0, sonrası %5 · yeniden abonelik %5.",
+            "summary": "Devam eden uygun dönemler %5 · ikinci ürünün ilk dönemi %0, sonrası %5 · yeniden abonelik: "
+                       "farklı ayda gerçek yeniden kazanım %25, aynı ay içinde %5.",
             "learn": [
                 f"Aynı aboneliğin devam eden uygun dönemlerinde komisyon %5’tir. Örnek: Starter {money(s)} × %5 = "
                 f"{money(pct(s, 5))} USD.",
                 "Temsilcinin kazandırdığı müşteriye sonradan satılan ikinci ürünün ilk abonelik döneminde komisyon %0, "
                 f"sonraki uygun dönemlerinde %5’tir. Örnek: HR FLOW kullanan müşteri Eğitim Platformu Starter ({money(edu)} USD) "
                 f"alırsa ilk dönem 0,00 USD, ikinci dönemden itibaren {money(pct(edu, 5))} USD; HR FLOW’un %5 devam komisyonu ayrıca sürer.",
-                "Aboneliğini iptal edip yeniden başlatan müşteride (30 gün, 6 ay veya 1 yıl fark etmez) oran %5’tir; "
-                "yeniden %25 uygulanmaz. WhatsApp API modülleri komisyon dışıdır.",
+                "Yeniden abonelik: önceki abonelik gerçekten sona ermiş ve müşteri farklı bir takvim ayında (Türkiye saati) "
+                f"yeniden kazanılmışsa ilk tahsilatta %25 (Starter {money(pct(s, 25))} USD), sonraki dönemlerde %5 uygulanır. "
+                "Aynı takvim ayında iptal edilip yeniden başlatılan abonelik yeni satış sayılmaz: %5, ikinci %25 ve başarı primi "
+                "hakkı yoktur. Aktif aboneliğin uzatılması yeniden abonelik değildir. WhatsApp API modülleri komisyon dışıdır.",
             ],
             "steps": ["İşlem türünü belirle (devam, ikinci ürün, yeniden abonelik)", "Dönemi ve tahsilatı doğrula",
-                      "Kurala göre %0 veya %5 uygula"],
+                      "Kurala göre %0, %5 veya (gerçek yeniden kazanımda) %25 uygula"],
             "scenario": "Örnek görüşmede: devam eden dönem, ikinci ürün ve yeniden abonelik ayrımı. Aday müşteri sorusuna olgusal ve açık yanıt verir.",
             "questions": [
-                _q("İptalden 1 yıl sonra yeniden başlayan Starter aboneliğinin komisyonu nedir?",
-                   (f"%25 · {money(pct(s, 25))} USD", "%0", f"%5 · {money(pct(s, 5))} USD"), 2,
-                   "Yeniden abonelikte süre fark etmeksizin %5 uygulanır; aynı müşteriye ikinci %25 yok."),
+                _q("Starter aboneliği 5 Nisan’da sona erdi; müşteri 3 Haziran’da yeniden kazanıldı. İlk tahsilatın komisyonu nedir?",
+                   (f"%5 · {money(pct(s, 5))} USD", f"%25 · {money(pct(s, 25))} USD", "%0"), 1,
+                   "Önceki abonelik gerçekten sona ermiş ve müşteri farklı bir takvim ayında yeniden kazanılmış: ilk tahsilat %25, sonrası %5. "
+                   "Aynı ay içinde (ör. 20 Nisan) yeniden abonelik olsaydı yeni satış sayılmaz, %5 uygulanırdı."),
                 _q("HR FLOW müşterisine ikinci ürün olarak Eğitim Platformu Starter satıldı. İlk abonelik döneminin komisyonu nedir?",
                    (f"{money(pct(edu, 5))} USD (%5)", "0,00 USD (%0)", f"{money(pct(edu, 25))} USD (%25)"), 1,
                    "İkinci ürünün ilk abonelik döneminde komisyon %0’dır; %5 sonraki uygun dönemlerde başlar."),
