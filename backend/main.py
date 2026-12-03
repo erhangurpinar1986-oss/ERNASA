@@ -214,10 +214,10 @@ app.add_middleware(SecurityHeadersMiddleware)
 app.include_router(ernasa_training.router)
 app.include_router(candidate_experience.router)
 app.include_router(academy_audio.router)
+app.include_router(demo_requests.router)
 app.include_router(academy_assignments.router)
 app.include_router(academy_video.router)
 app.include_router(academy_results.router)
-app.include_router(demo_requests.router)
 
 
 @app.exception_handler(AIBusyError)
