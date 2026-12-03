@@ -1,8 +1,9 @@
-"""ERNASA Akademi V10 · canlı ortamda gerçek OpenAI servislerinin YALNIZ SENTETİK veriyle doğrulanması.
+"""ERNASA Akademi V10 · canlı ortamda ücretsiz AI sağlayıcılarının (Gemini, Groq) YALNIZ SENTETİK veriyle doğrulanması.
 
-* V10 adaylara KAPALIYKEN (ERNASA_ACADEMY_V10=off) çalışır; aday, mülakat veya eğitim kaydı okunmaz/yazılmaz;
-  e-posta gönderilmez. Yalnız ERNASA_ACADEMY_AI_SELFTEST=synthetic-v10-20261202 iken açılışta bir kez çalışır.
-* Doğrulananlar: Türkçe seslendirme → Türkçe konuşma dökümü (sentetik cümle, kelime örtüşmesi), kişiye özel
+* V10 adaylara KAPALIYKEN çalışır; aday, mülakat veya eğitim kaydı okunmaz/yazılmaz; e-posta gönderilmez.
+  Yalnız ERNASA_ACADEMY_AI_SELFTEST=synthetic-v10-free-20261203 iken açılışta bir kez çalışır. Bütün çağrılar
+  ai_providers kullanım defterine "selftest / synthetic" olarak yazılır; ücretli sağlayıcıya geçilmez.
+* Doğrulananlar: Gemini TTS ile sentetik Türkçe ses → Groq Whisper Türkçe dökümü (kelime örtüşmesi), kişiye özel
   5 soru üretimi + kanıt (anchor) doğrulaması, takip sorusu, AI müşteri turları ve rol geçişi, CONTROL'e aykırı
   vaat işaretleri, V10 alanlarıyla kanıta dayalı değerlendirme, V10 bölümlü PDF.
 """
@@ -29,11 +30,28 @@ def _words(text):
 
 
 def run(ai=None):
-    if ai is None:
-        from services import ai_service as ai
+    import ai_providers
+    with ai_providers.context(data_class="synthetic", purpose="selftest"):
+        out = _run(ai or ai_providers.GATEWAY, ai_providers)
+        out["providers_used"] = _providers_used(ai_providers)
+        return out
+
+
+def _providers_used(ap):
+    from contextlib import closing
+    from database import get_connection
+    with closing(get_connection()) as db:
+        c = db.cursor()
+        c.execute("""SELECT provider,model,status,COUNT(*) AS n FROM ernasa_ai_usage WHERE purpose='selftest' AND day=?
+            GROUP BY provider,model,status ORDER BY provider,model""", (ap._day(),))
+        return [dict(r) for r in c.fetchall()]
+
+
+def _run(ai, ap):
     import academy_results as r
     import academy_v10 as v10
-    out = {"configured": bool(ai.ai_configured()), "candidate_feature_enabled": v10.enabled()}
+    out = {"configured": bool(ai.ai_configured()), "candidate_feature_enabled": v10.enabled(),
+           "transcription_configured": ap.available("transcription"), "paid_allowed": ap.settings()["paid_allowed"]}
     if not out["configured"]:
         return out
 
@@ -46,8 +64,9 @@ def run(ai=None):
         out[name + "_seconds"] = round(time.monotonic() - started, 1)
 
     def speech():
-        audio = ai.synthesize_speech(TURKISH_SENTENCE)
-        transcript = ai.transcribe_recording(audio, "audio/mpeg", "selftest-tr.mp3")
+        audio = ap.synthetic_speech_sample(TURKISH_SENTENCE)  # Gemini TTS (ücretsiz önizleme), yalnız sentetik
+        seconds = max(1.0, (len(audio) - 44) / 48000)
+        transcript = ai.transcribe_recording(audio, "audio/wav", "selftest-tr.wav", seconds=seconds)
         expected, got = set(_words(TURKISH_SENTENCE)), set(_words(transcript))
         out.update(tts_bytes=len(audio), turkish_transcript_chars=len(transcript),
                    turkish_word_overlap=round(len(expected & got) / len(expected), 2),

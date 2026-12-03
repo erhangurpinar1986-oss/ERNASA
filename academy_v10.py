@@ -30,6 +30,7 @@ from decimal import Decimal, InvalidOperation
 from pathlib import Path
 from uuid import uuid4
 
+from starlette.concurrency import run_in_threadpool
 from fastapi import APIRouter, File, Form, HTTPException, Request, UploadFile
 from fastapi.responses import Response
 
@@ -82,7 +83,9 @@ FORBIDDEN_PERSONAL = re.compile(
 
 
 def enabled():
-    return os.getenv("ERNASA_ACADEMY_V10", "off").strip().lower() in ("on", "1", "true", "yes")
+    """Ortam değişkeni (on/off) acil anahtardır; tanımsızsa CONTROL AI Yönetimi ayarı (varsayılan kapalı)."""
+    import ai_providers
+    return ai_providers.v10_enabled()
 
 
 def now():
@@ -126,6 +129,8 @@ TABLES = ("ernasa_training_v10_audio", "ernasa_training_v10_turns", "ernasa_trai
 
 
 def initialize_schema():
+    import ai_providers
+    ai_providers.initialize_schema()
     with closing(get_connection()) as db:
         c = db.cursor()
         for statement in _ddl("BYTEA" if database.DATABASE_URL else "BLOB"):
@@ -148,8 +153,7 @@ def control_facts():
         "ERNASA CONTROL — tek yetkili ticari kaynak (bu bilgilerin dışında fiyat, oran veya paket yoktur):",
         academy_content_v9.package_text(),
         *policy.POLICY_RULES,
-        f"Eğitim Platformu paketleri: " + "; ".join(f"{p.name} {academy_content_v9.money(p.monthly_usd)} USD/ay"
-                                                   for p in billing_catalog.EDUCATION) + ".",
+        academy_content_v9.education_text(),
         "Satış temsilcisi indirim, ücretsiz ay/hizmet, özel fiyat, SLA, entegrasyon veya sonuç garantisi TAAHHÜT EDEMEZ; "
         "bu talepler yazılı olarak CONTROL onayına sunulur. Onaylı teklif olmadan bağlayıcı fiyat verilmez.",
     ])
@@ -216,7 +220,9 @@ def _allowed_amounts():
         for rate in {policy.ACQUISITION_FIRST, policy.ACQUISITION_LATER, policy.UPGRADE_LATER, policy.SECOND_PRODUCT_LATER}:
             allowed.add(billing_catalog.commission_usd(p.commission_usd, rate))
     for p in billing_catalog.EDUCATION:
-        allowed |= {p.monthly_usd, billing_catalog.gross_with_vat_usd(p.monthly_usd)}
+        allowed |= {p.monthly_usd, p.commission_usd, billing_catalog.gross_with_vat_usd(p.monthly_usd)}
+        for rate in {policy.SECOND_PRODUCT_LATER, policy.ACQUISITION_FIRST, policy.ACQUISITION_LATER}:
+            allowed.add(billing_catalog.commission_usd(p.commission_usd, rate))
     return {a.quantize(Decimal("0.01")) for a in allowed}
 
 
@@ -607,8 +613,14 @@ def _candidate(request, token, write=True):
 
 
 def _ai():
-    from services import ai_service
-    return ai_service
+    """Çoklu sağlayıcı ağ geçidi (Gemini → Groq; OpenAI yalnız CONTROL'de açık ve ücretli izinliyse)."""
+    import ai_providers
+    return ai_providers.GATEWAY
+
+
+def _ai_context(digest):
+    import ai_providers
+    return ai_providers.context(token_hash=digest, data_class="real", purpose="v10")
 
 
 @router.get("/api/egitim/{token}/v10/durum")
@@ -647,14 +659,15 @@ def start(token: str, kind: str, request: Request, mode: str = Form("voice")):
         raise HTTPException(422, "Görüşme biçimi geçersiz.")
     digest, _ = _candidate(request, token)
     ai = _ai()
-    if kind == "customer" and not ai.ai_configured():
-        raise HTTPException(503, "AI müşteri görüşmesi şu anda başlatılamıyor; daha sonra tekrar dene.")
-    with closing(get_connection()) as db:
-        c = db.cursor()
-        _lock_finalized(c, digest)
-        start_session(c, digest, kind, mode, ai)
-        db.commit()
-        return public_state(c, digest, kind)
+    with _ai_context(digest):
+        if kind == "customer" and not ai.ai_configured():
+            raise HTTPException(503, "AI müşteri görüşmesi şu anda başlatılamıyor; daha sonra tekrar dene.")
+        with closing(get_connection()) as db:
+            c = db.cursor()
+            _lock_finalized(c, digest)
+            start_session(c, digest, kind, mode, ai)
+            db.commit()
+            return public_state(c, digest, kind)
 
 
 async def _read_audio(upload):
@@ -703,10 +716,13 @@ async def turn(token: str, kind: str, request: Request, client_event_id: str = F
         if consent != "yes":
             raise HTTPException(422, "Ses kaydı için açık onay gerekli. Onay vermek istemezsen yazılı cevap verebilirsin.")
         data, media_type = await _read_audio(audio)
-        if not ai.ai_configured():
-            raise HTTPException(503, "Konuşma dökümü şu anda alınamıyor; kaydın cihazında duruyor, tekrar dene veya yazılı cevap ver.")
+
+        def _transcribe():
+            with _ai_context(digest):
+                return ai.transcribe_recording(data, media_type, "cevap." + academy_audio.AUDIO_TYPES[media_type],
+                                               seconds=seconds)
         try:
-            spoken = ai.transcribe_recording(data, media_type, "cevap." + academy_audio.AUDIO_TYPES[media_type])
+            spoken = await run_in_threadpool(_transcribe)  # AI çağrısı olay döngüsünü (HR FLOW dahil) bloklamaz
         except Exception as error:
             LOG.info("V10 transcription failed (%s)", type(error).__name__)
             raise HTTPException(503, "Konuşma dökümü alınamadı; kaydın cihazında duruyor, tekrar dene veya yazılı cevap ver.") from None
@@ -743,19 +759,23 @@ async def turn(token: str, kind: str, request: Request, client_event_id: str = F
                 consented_at,submitted_at) VALUES(?,?,?,?,?,?,?)""",
                 (turn_id, digest, media_type, data, len(data), stamp(moment), stamp(moment)))
         db.commit()  # aday cevabı AI'dan bağımsız olarak kalıcıdır
-        try:
-            next_ai_turn(c, session, ai)
-            db.commit()
-        except HTTPException:
-            db.rollback()
-            state = public_state(c, digest, kind)
-            return state | {"pending_ai": True, "message": "Cevabın kaydedildi. AI yanıtı hazırlanamadı; 'Devam et' ile sürdür."}
-        except Exception as error:
-            db.rollback()
-            LOG.warning("V10 AI turn deferred (%s)", type(error).__name__)
-            return public_state(c, digest, kind) | {"pending_ai": True,
-                                                    "message": "Cevabın kaydedildi. AI yanıtı hazırlanamadı; 'Devam et' ile sürdür."}
-        return public_state(c, digest, kind)
+
+    def _next():
+        """AI turu iş parçacığında, kendi bağlantısıyla (olay döngüsü ve diğer istekler beklemez)."""
+        with _ai_context(digest), closing(get_connection()) as db:
+            c = db.cursor()
+            session = _session(c, digest, kind)
+            try:
+                next_ai_turn(c, session, ai)
+                db.commit()
+            except Exception as error:
+                db.rollback()
+                if not isinstance(error, HTTPException):
+                    LOG.warning("V10 AI turn deferred (%s)", type(error).__name__)
+                return public_state(c, digest, kind) | {
+                    "pending_ai": True, "message": "Cevabın kaydedildi. AI yanıtı hazırlanamadı; 'Devam et' ile sürdür."}
+            return public_state(c, digest, kind)
+    return await run_in_threadpool(_next)
 
 
 @router.post("/api/egitim/{token}/v10/{kind}/devam")
@@ -770,7 +790,8 @@ def resume(token: str, kind: str, request: Request):
         if not session:
             raise HTTPException(409, "Önce görüşmeyi başlat.")
         try:
-            next_ai_turn(c, session, _ai())
+            with _ai_context(digest):
+                next_ai_turn(c, session, _ai())
             db.commit()
         except HTTPException:
             db.rollback()
@@ -793,10 +814,9 @@ def speak(token: str, turn_id: str, request: Request):
     if not row:
         raise HTTPException(404, "Tur bulunamadı.")
     ai = _ai()
-    if not ai.ai_configured():
-        raise HTTPException(503, "Seslendirme şu anda kullanılamıyor; metni okuyabilirsin.")
     try:
-        data = ai.synthesize_speech(row["text"])
+        with _ai_context(digest):
+            data = ai.synthesize_speech(row["text"])
     except Exception:
         raise HTTPException(503, "Seslendirme şu anda kullanılamıyor; metni okuyabilirsin.") from None
     return Response(data, media_type="audio/mpeg", headers={"Cache-Control": "private, max-age=3600"})

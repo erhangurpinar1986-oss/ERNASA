@@ -1,102 +1,110 @@
-# ERNASA Akademi V10 — Mimari, maliyet ve devreye alma notu
+# ERNASA Akademi V10 — Mimari, AI sağlayıcıları, KVKK ve devreye alma
 
-Durum: **özellik bayrağı arkasında, varsayılan KAPALI** (`ERNASA_ACADEMY_V10`). Bayrak kapalıyken V9 sayfası, API'leri,
-rapor ve PDF bayt bayt aynı davranır; V10 uç noktaları 404 döner. Ayrı PR; kurucu onayı olmadan birleştirme/dağıtım yok.
+Durum: **varsayılan KAPALI**. V10 yalnız CONTROL › Satış Yönetimi › **AI Yönetimi** ekranından kurucu tarafından
+("V10 AÇ" onay metniyle) açılır. `ERNASA_ACADEMY_V10` ortam değişkeni acil anahtardır: `off` her zaman kapatır, `on`
+her zaman açar; tanımsızsa CONTROL ayarı geçerlidir. Kapalıyken V9 sayfası, API'leri, raporu ve PDF'i değişmez.
 
 ## 1. V9'dan yeniden kullanılanlar (çoğaltma yok)
 
 | V9 bileşeni | V10'da kullanımı |
 |---|---|
-| Tek eğitim bağlantısı (`/egitim/{token}`), `academy_audio` sayfa üretimi | V10 ekranı aynı sayfaya `academy_v10.inject()` ile eklenir; ikinci program/atama yok |
-| `academy_results._candidate`, `_hr`, `_owned`, kökenli istek kontrolü | Aday ve İK yetkilendirmesi, kurum (tenant) izolasyonu |
-| V9 faaliyet olayları (`/v9/faaliyet`) | Satış planı yeni bir faaliyet türü (`sales_plan`) olarak kaydedilir |
-| Sonuçlandırma düğmesi, anlık görüntü (snapshot), sürümleme, `retrain` kararı | V10 eksikleri aynı “eksik faaliyetler” listesine eklenir; `retrain` + `v10_only` yalnız V10 faaliyetlerini açar |
-| AI değerlendirme kuyruğu (`process_one`, `evaluation_prompt`, `validate_evaluation`) | Kanıt kaynakları `D:n` (doğrulama), `M:n` (mülakat), `G:n` (müşteri görüşmesi), `H` (plan), `F` (CONTROL işaretleri), `K` (CONTROL kuralları) ile genişler; 5 ek alan |
-| İK sonuç sayfası + logolu PDF | Aynı ekrana ve PDF'e tek V10 bölümü eklenir |
-| KVKK silme (`verileri-sil`), 30 gün medya saklama, medya kotası | V10 tabloları silme listesinde; ses kayıtları aynı 30 gün kuralıyla temizlenir; kota V10 baytlarını da sayar |
-| `ai_service` (OpenAI istemcisi, `ai_slot` eşzamanlılık sınırı, Türkçe döküm) | `v10_dialog`, `synthesize_speech` aynı istemci ve sınırla |
-| CONTROL (`commission_policy`, `billing_catalog`, `academy_content_v9.package_text`) | AI istemlerindeki tek ticari kaynak; yanıtlar bu kaynağa göre işaretlenir |
+| Tek eğitim bağlantısı, `academy_audio` sayfa üretimi | V10 ekranı aynı sayfaya `academy_v10.inject()` ile eklenir |
+| `academy_results` yetkilendirme, kurum izolasyonu, sonuçlandırma, `retrain` | Eksik faaliyetler aynı listede; `retrain` + `v10_only` yalnız V10'u açar |
+| V9 faaliyet olayları | Satış planı `sales_plan` faaliyeti |
+| AI değerlendirme kuyruğu (OpenAI, mevcut V9 altyapısı — korunur) | Kanıt kaynakları `D/M/G/H/F/K` ile genişler; 5 ek alan |
+| İK sonuç ekranı + logolu PDF, KVKK silme, 30 gün medya saklama | V10 bölümü; V10 tabloları silme kapsamında |
+| CONTROL (`commission_policy`, `billing_catalog`) | AI istemlerindeki ve satış planındaki tek ticari kaynak |
 
-Yeni tablolar yalnız **eklemelidir** (`ernasa_training_v10_sessions`, `_turns`, `_audio`); mevcut tablolarda sütun değişikliği yok.
-
-## 2. Tur bazlı mimari (bu PR)
+## 2. Çoklu AI sağlayıcı katmanı (`ai_providers.py`)
 
 ```
-Tarayıcı (aday)                          FastAPI (Render, mevcut servis)                 OpenAI (mevcut anahtar)
-─────────────────                         ────────────────────────────────                ───────────────────────
-Basla ───────────────────────────────▶   oturum + kişiye özel 5 soru planı  ──────────▶  v10_dialog (JSON)
-Soru metni ◀─────────────────────────    (mülakat cevabı alıntısı doğrulanır)
-speechSynthesis tr-TR ile seslendirme     (yoksa /ses → gpt-4o-mini-tts)
-MediaRecorder (bas-konuş) veya yazılı ─▶ aday turu önce DB'ye yazılır (idempotent event id)
-                                          ses → Türkçe döküm ─────────────────────────▶  transcribe (language=tr)
-                                          takip/müşteri cevabı ───────────────────────▶  v10_dialog
-Yanıt ◀──────────────────────────────    AI hatası → pending_ai; “Devam et” ile sürer
-IndexedDB: gönderilemeyen ses cihazda,
-çevrim içi olunca otomatik yeniden gönderim
+V10 uç noktası ──► ai_providers.context(aday özeti, veri sınıfı=real)
+                     │
+                     ├─ diyalog: [Gemini (birincil)] → [Groq (ikinci)] → [OpenAI yalnız açık + ücretli izin]
+                     ├─ ses dökümü: [Groq Whisper (tr)] → [OpenAI whisper-1 yalnız açık + ücretli izin]
+                     └─ her çağrı → kullanım defteri (ernasa_ai_usage) + kota gözlemi (ernasa_ai_quota)
 ```
 
-* **Doğrulama:** 5 sabit alan (ürün bilgisi, ticari kurallar, itiraz yönetimi, satış etiği, hedef/plan) herkes için aynı
-  zorluk ve yapıda. Soru metni mülakat cevabı ve Akademi sonuçlarından kişiselleşir; alıntılar gerçek mülakat
-  cevabında birebir geçmiyorsa atılır. Ana soru başına en fazla 2 takip. AI erişilemezse aynı 5 standart soru.
-* **Kanıtsız suçlama yasağı:** “AI ile mi yazdın”, aksan, ses tonu, görünüş, kişilik vb. içeren sorular süzülür;
-  değerlendirme istemi bunların puanlanmasını yasaklar. Otomatik işe alım/ret kararı yoktur.
-* **AI müşteri görüşmesi:** 6 rol (mevcut ATS'li İK müdürü, fiyat itirazı, indirim isteyen satın alma, güvenlik soran
-  BT, bütçesi olmayan GM, referans/garanti isteyen). Sıradaki roller önceden gösterilmez; rol başına 2–3 tur,
-  toplam süre sınırı 16 dk.
-* **CONTROL işaretleri (kural tabanlı, karar değil):** yetkisiz indirim, ücretsiz hizmet, katalogda olmayan fiyat/paket,
-  doğrulanmamış iddialar (%100, garanti, otomatik işe alım, entegrasyon, SLA…). “Yetkim yok, CONTROL onayına sunarım”
-  gibi doğru ifadeler işaretlenmez.
-* **Erişilebilirlik:** yazılı mod eşdeğer alternatiftir; kamera gerekmez; mikrofon izni olmadan kayıt başlamaz.
+* Gemini ve Groq, OpenAI uyumlu uç noktalarıyla mevcut `openai` paketi üzerinden çağrılır; **yeni paket veya ücretli
+  servis yoktur**.
+* **Ücretsiz kota dolunca ücretliye geçilmez.** 429 alan sağlayıcı/model, `retry-after` süresi ya da günlük kota
+  iletisinde ertesi güne kadar beklemeye alınır; zincirdeki bir sonraki *ücretsiz* sağlayıcı denenir. Hiçbiri yoksa
+  doğrulama standart sorularla sürer, AI müşteri görüşmesi "şu an kullanılamıyor" der; aday cevabı kaybolmaz.
+* OpenAI yalnız CONTROL'de **"OpenAI'yi etkinleştir"** ve **"Ücretli API kullanımına izin ver"** birlikte işaretliyse
+  çağrılır (ikisi de varsayılan kapalı). Birincil zincire OpenAI eklenemez.
+* CONTROL'de ayrıca günlük yerel istek sınırları vardır (varsayılan Gemini 400, Groq 90, Groq ses 6.600 sn/gün).
+* Sunucu seslendirmesi (TTS) yalnız OpenAI açık ve ücretli izinliyken çalışır; aksi hâlde tarayıcının Türkçe sesi
+  kullanılır, yoksa metin ekranda okunur.
+* Nihai eğitim değerlendirmesi (V9) mevcut OpenAI altyapısında kalır.
 
-## 3. Gerçek zamanlı (Realtime / WebRTC) seçenek — sonraki karar
+### Ücretsiz katman (2–3 Aralık 2026'da sağlayıcı sayfalarından doğrulandı)
 
-Bu PR'da uygulanmadı (kurucu kararı: “önce tur bazlı”). Önerilen yol:
-
-1. Sunucu kısa ömürlü oturum anahtarı üretir (`/v10/realtime/session`), istemciye API anahtarı verilmez.
-2. Tarayıcı WebRTC ile doğrudan OpenAI Realtime'a bağlanır; sistem istemi aynı `customer_prompt` + CONTROL gerçekleri.
-3. Her tur sonunda istemci döküm metnini mevcut `/v10/customer/tur` uç noktasına yazar (aynı tablo, aynı işaretleme,
-   aynı rapor). Böylece rapor/PDF/KVKK katmanı değişmez.
-4. Kesintide tur bazlı moda düşülür; ilerleme sunucuda olduğu için kayıp olmaz.
-
-## 4. API maliyet tahmini (aday başına, USD)
-
-Fiyatlar OpenAI fiyat sayfasından 2 Aralık 2026'da alındı; kullanım miktarları **tahmindir**, canlı öz-testten sonra
-Render günlükleriyle doğrulanmalıdır.
-
-| Kalem | Varsayım | Birim fiyat | Tahmini maliyet |
+| Sağlayıcı | Ücretsiz modeller (V10'da seçilebilir) | Kota | Kalan kota bilgisi |
 |---|---|---|---|
-| Diyalog (`gpt-5-mini`) | ~33 çağrı × ~4k giriş + ~300 çıkış token | $0,25 / 1M giriş, $2,00 / 1M çıkış | ≈ $0,05 |
-| Türkçe döküm | ~15 dk aday konuşması | `gpt-4o-transcribe` $0,006/dk · `gpt-4o-mini-transcribe` $0,003/dk (canlıda `whisper-1` kullanılıyor; güncel fiyatı bugün doğrulanamadı) | ≈ $0,05–0,09 |
-| Seslendirme | Varsayılan tarayıcı sesi (ücretsiz); yalnız Türkçe ses yoksa `gpt-4o-mini-tts` | $0,60 / 1M metin giriş, $12 / 1M ses çıkış token | 0 – ≈ $0,15 |
-| Nihai AI değerlendirmesi | Mevcut V9 değerlendirmesi (`gpt-5`), V10 kanıtıyla istem büyür | mevcut | V9'a göre küçük artış |
-| **Tur bazlı toplam** | | | **≈ $0,10 – 0,30** |
-| Realtime alternatifi | 15 dk, bağlam birikimi dahil | `gpt-realtime-2.1-mini` $10/$20 · `gpt-realtime-2.1` $32/$64 (1M ses token) · `gpt-live-1` $0,05/dk | ≈ $0,75 – 5 (model ve önbelleğe göre) |
+| Google Gemini | `gemini-3.1-flash-lite` (varsayılan), `gemini-3.5-flash`, `gemini-2.5-flash`, `gemini-2.5-flash-lite` | Proje başına; değerler yayımlanmıyor, AI Studio › Rate limits'te görünür. Günlük kota gece yarısı (Pasifik) sıfırlanır | API'de yok → yerel sayaç |
+| Groq | `openai/gpt-oss-120b` (varsayılan), `openai/gpt-oss-20b`, `qwen/qwen3.8-27b` (önizleme) | Bugün model başına 1.000 istek/gün; Groq'un 01.12.2026 e-postasına göre **14.12.2026'dan itibaren 100 istek/gün, 10 istek/dk** | `x-ratelimit-remaining-requests` başlığı → CONTROL'de gösterilir |
+| Groq Whisper | `whisper-large-v3-turbo` (varsayılan), `whisper-large-v3`; `language="tr"`, WebM destekli, ücretsizde dosya ≤ 25 MB | 14.12.2026'dan itibaren 30 dk/saat, 2 saat/gün ses (e-posta bildirimi) | aynı başlıklar |
 
-Depolama: Opus/WebM ~32 kbps → 15 dk ≈ 3,6 MB; mevcut PostgreSQL'de, 30 gün sonra silinir. Yeni ücretli servis yok.
+**Kapasite tahmini (ücretsiz):** bir aday ≈ 33 diyalog çağrısı + ≈ 25 ses dökümü. Groq'un 14.12 sınırlarıyla ses
+dökümü günde ≈ 3–4 adayı, Gemini ise kendi proje kotası kadarını taşır. Bu sınırlar gerçek kullanımda CONTROL kullanım
+tablosundan izlenmelidir.
 
-**Model notu:** OpenAI `gpt-5-mini` modelini “deprecated” olarak işaretlemiştir. `v10_dialog` birincil model
-kullanılamazsa otomatik olarak canlıda kullanılan `gpt-5` modeline düşer (`ERNASA_V10_FALLBACK_MODEL`). Model,
-`ERNASA_V10_DIALOG_MODEL` ortam değişkeniyle kod değişikliği olmadan güncellenebilir.
+### Maliyet (liste fiyatı, ücretsiz katmanda ödenmez)
 
-## 5. KVKK, rıza ve izolasyon
+| Kalem | Fiyat | Aday başına eşdeğer |
+|---|---|---|
+| `gemini-3.1-flash-lite` | 0,25 / 1,50 USD (1M giriş/çıkış token) | ≈ 0,05 USD |
+| `whisper-large-v3-turbo` | 0,04 USD/saat (en az 10 sn faturalanır) | ≈ 0,005 USD (≈ 25 cevap × 15 sn) |
+| Groq sohbet modelleri | fiyat bu çalışmada doğrulanmadı → maliyete katılmaz | — |
 
-* Ses kaydı yalnız açık rıza kutusu işaretliyken alınır ve sunucuya gönderilir; rıza zamanı satırda saklanır.
-* Ses ve döküm yalnız ilgili kurumun yetkili İK kullanıcısına açılır (`_owned`); başka kurum 404 alır.
-* Aday yalnız kendi bağlantısındaki AI seslendirmesine erişir.
-* Ses kayıtları 30 gün sonra açılışta ve erişimde silinir/gizlenir; “Eğitim verilerini sil” V10 satırlarını da siler.
-* Mülakat verisi yalnız okunur; HR FLOW mülakat kayıtları değiştirilmez. BİLİCİK ile bağlantı yoktur.
+CONTROL ekranı "ücretli (gerçek) maliyet" ile "liste fiyatıyla eşdeğer" tutarı ayrı gösterir.
 
-## 6. Devreye alma sırası
+## 3. Gerçek aday verisi — KVKK ve veri işleme kuralları (kodla zorunlu)
 
-1. Kurucu onayıyla PR #92 → #93 → V10 birleştirme ve dağıtım (**bayrak kapalı**). V9 kesintisiz sürer.
-2. Ortam değişkeni `ERNASA_ACADEMY_AI_SELFTEST=synthetic-v10-20261202` ile tek seferlik **sentetik** öz-test:
-   gerçek OpenAI diyalog, Türkçe TTS → döküm (kelime örtüşmesi ≥ %60), takip sorusu, müşteri rolü, değerlendirme, PDF.
-   Sonuç günlükte `ERNASA_ACADEMY_V10_SELFTEST {...}` satırıdır; gerçek aday verisi kullanılmaz.
-3. Öz-test geçerse **ayrı kurucu onayıyla** `ERNASA_ACADEMY_V10=on`.
-4. Geri alma: bayrağı kaldırmak yeterlidir; veriler kalır, V9 aynen çalışır.
+| Sağlayıcı | Gerçek aday verisi | Gerekçe |
+|---|---|---|
+| Gemini (ücretsiz) | **Asla** — CONTROL'den açılamaz | Google ücretsiz katman koşulları: içerik ürün geliştirmede kullanılabilir, insan incelemesi olabilir; kişisel veri gönderilmemesi istenir |
+| Groq | Yalnız kurucu (1) ZDR'nin açık olduğunu, (2) KVKK m.9 aktarım dayanağını, (3) gerçek veri onayını CONTROL'de kaydedince | Groq varsayılan olarak çıkarım verisini saklamaz; yalnız güvenilirlik/kötüye kullanım için 30 güne kadar kayıt tutabilir, ZDR bunu da kapatır (Data Controls). Veri ABD'deki Google Cloud depolarında |
+| OpenAI | Yalnız CONTROL'de açık + ücretli izin + gerçek veri onayı | Mevcut V9 altyapısı |
+
+KVKK m.9 (01.06.2024'ten itibaren): yeterlilik kararı yoksa uygun güvence (Kurul'un standart sözleşmesi, BCR, taahhütname)
+gerekir; **standart sözleşme imzadan itibaren 5 iş günü içinde Kurum'a bildirilir** (KEP veya Standart Sözleşme
+Bildirim Modülü). Groq'un sayfası AB standart sözleşmelerine (SCC) atıf yapar; KVKK'nın kendi standart sözleşmesinin
+Groq ile imzalanıp imzalanamayacağı **hukuk danışmanı tarafından doğrulanmalıdır**. Bu doğrulama tamamlanmadan Groq gerçek
+veri onayı verilmemelidir. Kullanım defteri aday metnini saklamaz; yalnız eğitim bağlantısı özetini, sağlayıcıyı,
+token/ses süresini ve sonucu tutar.
+
+## 4. Render ortam değişkenleri (anahtarlar yalnız burada)
+
+| Değişken | Değer | Not |
+|---|---|---|
+| `GEMINI_API_KEY` | Google AI Studio API anahtarı | **Faturalandırması kapalı** bir Google Cloud projesinde oluşturun; faturalı projede kullanım ücretli olur |
+| `GROQ_API_KEY` | GroqCloud API anahtarı | Ücretsiz plan (kart tanımsız); gerçek veri düşünülüyorsa önce Data Controls › Zero Data Retention |
+| `OPENAI_API_KEY` | (mevcut) | Değişmez; V10'da varsayılan kapalı |
+| `ERNASA_ACADEMY_AI_SELFTEST` | `synthetic-v10-free-20261203` | Yalnız sentetik öz-test için, bir dağıtımda; sonra kaldırın |
+| `ERNASA_ACADEMY_V10` | tanımlamayın | Acil durumda `off` |
+
+## 5. Gerçek zamanlı (Realtime) seçenek — sonraki karar
+
+Tur bazlı mimari korunur. Gemini Live / OpenAI Realtime ileride değerlendirilirse sunucu kısa ömürlü oturum anahtarı
+üretir, tarayıcı doğrudan bağlanır ve her tur metni mevcut `/v10/{tur}` uç noktasına yazılır; rapor/KVKK katmanı aynı kalır.
+
+## 6. Devreye alma sırası (her adım ayrı kurucu onayı)
+
+1. PR birleştirme ve dağıtım (V10 kapalı). V9 kesintisiz sürer.
+2. Render'a `GEMINI_API_KEY`, `GROQ_API_KEY` ve tek seferlik `ERNASA_ACADEMY_AI_SELFTEST=synthetic-v10-free-20261203`.
+3. Açılışta **yalnız sentetik** öz-test: Gemini TTS → Groq Whisper Türkçe döküm, kişiye özel sorular, takip sorusu,
+   müşteri rolü/geçişi, CONTROL işaretleri, PDF. Sonuç günlükte `ERNASA_ACADEMY_V10_SELFTEST {...}`.
+4. CONTROL › AI Yönetimi'nde bağlantı testleri ve kota görünümü.
+5. Gerçek aday verisi için Groq KVKK/ZDR kararı (hukuk). Onay yoksa V10 açılırsa AI müşteri görüşmesi çalışmaz.
+6. Ayrı kurucu onayıyla V10 açılır. Geri alma: CONTROL'de kapat veya `ERNASA_ACADEMY_V10=off`.
 
 ## 7. Mevcut adayların korunması
 
-* Tamamlanmış ders, sınav, cevap, süre ve kayıtlar değişmez (testte bayrak açılmadan önce/sonra özet karması aynı).
-* Sonuçlandırılmış eğitimler yönetici onayı (`retrain`, `v10_only`) olmadan yeniden açılmaz; V10 uç noktaları 409 döner.
-* Bayrak açıldığında devam eden adaylar yalnız eksik/yeni V10 faaliyetlerini görür.
+Tamamlanmış ders, sınav, cevap ve kayıtlar değişmez; sonuçlandırılmış eğitimler yönetici onayı olmadan açılmaz; yeni
+tablolar yalnız eklemelidir (`ernasa_training_v10_*`, `ernasa_ai_settings`, `ernasa_ai_usage`, `ernasa_ai_quota`).
+
+## 8. Çevrimdışı tanıtım dosyası
+
+`python scripts/build_academy_v10_demo.py çıktı.html` — gerçek V9 sayfası + gerçek V10 eklentisi; sunucu yanıtları
+tarayıcıda örnek senaryoyla taklit edilir (AI yok, veri gönderilmez). Yalnız tanıtım/arayüz incelemesi içindir.

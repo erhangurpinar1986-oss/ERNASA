@@ -30,7 +30,7 @@ class FakeAI:
     def ai_configured(self):
         return True
 
-    def transcribe_recording(self, data, media_type, filename):
+    def transcribe_recording(self, data, media_type, filename, seconds=None):
         self.calls.append("transcribe")
         if self.fail_transcribe:
             raise RuntimeError("down")

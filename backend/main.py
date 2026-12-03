@@ -173,7 +173,7 @@ async def lifespan(_app):
         print("ERNASA_EMAIL_PROVIDER_DIAGNOSTIC probe_unavailable",flush=True)
     stop = asyncio.Event()
     selftest = None
-    if os.getenv("ERNASA_ACADEMY_AI_SELFTEST") == "synthetic-v10-20261202":
+    if os.getenv("ERNASA_ACADEMY_AI_SELFTEST") in ("synthetic-v10-free-20261203", "synthetic-v10-20261202"):
         # Akademi V10 (adaylara kapalı): gerçek OpenAI + Türkçe döküm doğrulaması YALNIZ sentetik veriyle.
         import academy_v10_selftest
 

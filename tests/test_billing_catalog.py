@@ -2,7 +2,7 @@ from decimal import Decimal
 
 import pytest
 
-from control.billing_catalog import (EDUCATION, HR_FLOW, HR_FLOW_PREVIOUS, PAYMENT_COST_RATE, VAT_RATE, QuoteAmounts,
+from control.billing_catalog import (EDUCATION, EDUCATION_PREVIOUS, HR_FLOW, HR_FLOW_PREVIOUS, PAYMENT_COST_RATE, VAT_RATE, QuoteAmounts,
                                      commission_basis_usd, gross_with_vat_usd, quote_amounts, sale_price_usd)
 
 
@@ -12,10 +12,10 @@ from control.billing_catalog import (EDUCATION, HR_FLOW, HR_FLOW_PREVIOUS, PAYME
     (HR_FLOW[1], "272.46", (100, 2, 3)),
     (HR_FLOW[2], "544.94", (250, 5, 5)),
     (HR_FLOW[3], "1089.89", (400, 7, 7)),
-    (EDUCATION[0], "75", (10, None, None)),
-    (EDUCATION[1], "150", (50, None, None)),
-    (EDUCATION[2], "300", (100, None, None)),
-    (EDUCATION[3], "500", (250, None, None)),
+    (EDUCATION[0], "81.74", (10, None, None)),
+    (EDUCATION[1], "163.49", (50, None, None)),
+    (EDUCATION[2], "326.97", (100, None, None)),
+    (EDUCATION[3], "544.95", (250, None, None)),
 ])
 def test_approved_prices_and_limits(plan, price, limits):
     assert plan.monthly_usd == Decimal(price)
@@ -50,3 +50,25 @@ def test_previous_catalog_still_recognised_for_existing_quotes_only():
     assert commission_basis_usd("hr_flow", "Enterprise", "1089.89") == Decimal("999.99")
     assert commission_basis_usd("hr_flow", "PRO", "1089.89") is None
     assert "PRO" not in [p.name for p in HR_FLOW] and len(HR_FLOW_PREVIOUS) == 4
+
+
+def test_education_prices_add_payment_cost_and_keep_commission_basis():
+    """Kurucu kararı 02.12.2026: eğitim komisyon matrahları 75/150/300/500 USD; satış = matrah × 1,0899; KDV ayrı."""
+    assert [p.commission_usd for p in EDUCATION] == [Decimal("75"), Decimal("150"), Decimal("300"), Decimal("500")]
+    assert all(p.monthly_usd == sale_price_usd(p.commission_usd) for p in EDUCATION)
+    assert [str(gross_with_vat_usd(p.monthly_usd)) for p in EDUCATION] == ["98.09", "196.19", "392.36", "653.94"]
+    # Yeni teklif: komisyon matrahı ödeme maliyeti hariç; mevcut (eski fiyatlı) teklif: aynı paket ve matrah
+    assert commission_basis_usd("education", "Starter", "81.74") == Decimal("75")
+    assert commission_basis_usd("education", "Starter", "75") == Decimal("75")
+    assert [(p.name, p.capacity) for p in EDUCATION_PREVIOUS] == [(p.name, p.capacity) for p in EDUCATION]
+    assert commission_basis_usd("education", "Starter", "80") is None
+
+
+def test_education_quote_commission_basis_excludes_payment_cost_and_preserves_old_quotes():
+    from control.billing_catalog import commission_basis_for_quote
+    new = {"net_minor": 415000, "product": "education", "plan_name": "Starter", "monthly_usd": "81.74",
+           "exchange_rate": "50.77"}
+    assert commission_basis_for_quote(new) == 380775  # 75 × 50,77 TL (ödeme maliyeti hariç)
+    old = {"net_minor": 380775, "product": "education", "plan_name": "Starter", "monthly_usd": "75",
+           "exchange_rate": "50.77"}
+    assert commission_basis_for_quote(old) == 380775  # mevcut sözleşme: aynı matrah, değişiklik yok

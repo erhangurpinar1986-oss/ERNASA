@@ -36,7 +36,7 @@
   /* ERNASA Akademi V10 · yetkinlik doğrulaması, tur bazlı sesli AI müşteri görüşmesi ve satış planı.
      Her tur sunucuya yazılır; bağlantı koparsa durum sunucudan geri yüklenir. Gönderilemeyen ses kaydı
      IndexedDB'de tutulur ve aynı istek kimliğiyle yeniden gönderilir (sunucu mükerrer kaydı engeller). */
-  const ctx = window.ERNASA_V9_CONTEXT;
+  const ctx = window.ERNASA_V9_CONTEXT || window.ERNASA_V10_OFFLINE_DEMO;  /* demo değişkeni yalnız çevrimdışı tanıtım dosyasında tanımlıdır */
   if(!ctx || !ctx.token || !ctx.v10) return;
   const base = '/api/egitim/'+encodeURIComponent(ctx.token)+'/v10';
   const $id = id => document.getElementById(id);
@@ -46,7 +46,7 @@
   if('speechSynthesis' in window) speechSynthesis.onvoiceschanged = updateVoiceNote;
   function updateVoiceNote(){
     $id('v10Voice').textContent = hasTurkishVoice() ? 'Sorular tarayıcının Türkçe sesiyle okunur; metin de ekranda görünür.'
-      : 'Tarayıcında Türkçe ses bulunamadı; sorular sunucu tarafından seslendirilir. Metin de ekranda görünür.';
+      : 'Tarayıcında Türkçe ses bulunamadı; soruları ekrandan okuyabilirsin (sunucu seslendirmesi yalnız kurum açtıysa çalışır).';
   }
   updateVoiceNote();
   const mode = () => (document.querySelector('input[name="v10Mode"]:checked')||{}).value || 'voice';
@@ -183,8 +183,9 @@
   }
   // ---- satış planı (CONTROL kurallarıyla)
   const rules = $id('v10PlanRules');
-  if(window.CATALOG){ for(const t of (CATALOG.policy_rules||[])){ const li=document.createElement('li'); li.textContent=t; rules.append(li); }
-    const li=document.createElement('li'); li.textContent=(CATALOG.hr_flow||[]).map(p=>p.name+': matrah '+p.basis_usd+' USD, KDV hariç satış '+p.monthly_usd+' USD').join(' · '); rules.append(li); }
+  if(typeof CATALOG!=='undefined' && CATALOG){ for(const t of (CATALOG.policy_rules||[])){ const li=document.createElement('li'); li.textContent=t; rules.append(li); }
+    const li=document.createElement('li'); li.textContent='HR FLOW + ATS — '+(CATALOG.hr_flow||[]).map(p=>p.name+': matrah '+p.basis_usd+' USD, KDV hariç satış '+p.monthly_usd+' USD').join(' · '); rules.append(li);
+    const edu=document.createElement('li'); edu.textContent='Eğitim Platformu — '+(CATALOG.education||[]).map(p=>p.name+': matrah '+p.basis_usd+' USD, KDV hariç satış '+p.monthly_usd+' USD').join(' · '); rules.append(edu); }
   $id('v10PlanSend').onclick = async function(){
     const text=$id('v10PlanText').value.trim();
     if(text.length<300){ $id('v10PlanStatus').textContent='Plan en az 300 karakter olmalı ('+text.length+'/300).'; return; }

@@ -110,8 +110,7 @@ def plan(name, product="hr_flow"):
 
 
 def basis_usd(name, product="hr_flow"):
-    p = plan(name, product)
-    return p.commission_usd if product == "hr_flow" else p.monthly_usd
+    return plan(name, product).commission_usd
 
 
 def upgrade_examples():

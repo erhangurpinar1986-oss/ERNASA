@@ -83,7 +83,9 @@ def test_v10_candidate_flow_text_voice_resume_and_hr_report(v10):
         customer.locator("textarea").fill("Mevcut ATS'nizi koruyarak pilot öneririm; indirim yetkim yok, CONTROL onayına sunarım.")
         customer.get_by_role("button", name="Cevabı gönder").click()
         page.wait_for_function("() => document.querySelectorAll('#v10CustomerCard .v10-msg.ai').length === 2")
-        # Satış planı
+        # Satış planı: CONTROL kuralları ve iki ürünün fiyatları listelenir
+        rules = page.inner_text("#v10PlanRules")
+        assert "Yeni müşterinin ilk ürün aboneliği" in rules and "Eğitim Platformu — Starter: matrah 75 USD" in rules
         page.fill("#v10PlanText", "90 günlük hedefim 4 Growth müşterisi. " * 12)
         page.click("#v10PlanSend")
         page.wait_for_function("() => document.getElementById('v10PlanStatus').textContent.startsWith('✓')")
