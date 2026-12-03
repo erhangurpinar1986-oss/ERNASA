@@ -6,6 +6,7 @@ firma portalı oturumu, Origin kontrolü, ATS / HR FLOW / takvim / Akademi kayı
 gerçektir. Yalnızca CONTROL kimlik servisi ve e-posta sağlayıcısı sentetiktir.
 Üretim verisi, e-postası veya Render kullanılmaz.
 """
+from datetime import datetime, timedelta
 import os
 from contextlib import closing
 from pathlib import Path
@@ -201,7 +202,7 @@ def test_three_panel_decision_center_desktop(browser_app):
         _select(page, "Cem Deneme")
         page.click(".hdc-second")
         page.select_option(".hdc-dialog select[name=interviewer_id]", index=1)
-        page.fill(".hdc-dialog input[name=starts_at]", "2026-12-03T10:00")
+        page.fill(".hdc-dialog input[name=starts_at]", (datetime.now() + timedelta(days=7)).strftime("%Y-%m-%dT10:00"))
         page.select_option(".hdc-dialog select[name=kind]", "onsite")
         page.click(".hdc-dialog footer .hdc-second")
         page.wait_for_function("document.querySelector('.hdc-cand .hdc-pill')?.textContent === 'İkinci görüşme'")
