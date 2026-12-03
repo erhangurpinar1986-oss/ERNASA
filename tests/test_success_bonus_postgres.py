@@ -47,12 +47,18 @@ def test_migration_011_rerun_keeps_every_existing_row():
         assert after == before
         sql = (render_gateway.CONTROL_MIGRATIONS / "011_success_bonus.up.sql").read_text()
         assert set(re.findall(r"\b([a-z_]+)\.[a-z_]+\s*\(", sql)) <= {"ernasa_control"}   # never touches HR / candidate schemas
+        triggers = {r[0] for r in db.execute("SELECT tgname FROM pg_trigger WHERE tgname LIKE 'sales_%immutable'").fetchall()}
+        assert {"sales_subscription_types_immutable", "sales_collection_refunds_immutable", "sales_success_bonus_items_immutable",
+                "sales_success_bonus_payments_immutable", "sales_success_bonus_project_decisions_immutable"} <= triggers
     finally:
         db.raw.rollback()
         db.close()
 
 
-def test_success_bonus_ledger_and_constraints_on_postgres():
+def test_success_bonus_ledger_and_constraints_on_postgres(monkeypatch):
+    from control import tcmb_rates
+    monkeypatch.setattr(tcmb_rates, "fetch_latest_usd_selling_rate",
+                        lambda today, max_age_days=4: tcmb_rates.ExchangeRate(Decimal("42.5000"), today))
     db = _db()
     try:
         founder = db.execute("SELECT id FROM users WHERE role='founder' ORDER BY id LIMIT 1").fetchone()
@@ -96,14 +102,14 @@ def test_success_bonus_ledger_and_constraints_on_postgres():
         with pytest.raises(psycopg2.IntegrityError, match="sales_one_reacquisition_per_month"):
             db.execute("INSERT INTO sales_subscription_types VALUES(?,?,?,?,?,?,?)", ("sux" + tag, "cu" + tag + "1", "hr_flow", "reacquisition", month, None, 0))
         db.execute("ROLLBACK TO SAVEPOINT reacq")
-        if not sb.effective_month(db):
-            sb.set_effective(db, F, {"month": "2026-12", "confirm": "YÜRÜRLÜK 2026-12", "reason": "pg"})
         assert sb.accrue(db, F, {"month": month, "reason": "pg"}, today=date(2031, 12, 1))["created"] >= 1
         assert sb.accrue(db, F, {"month": month, "reason": "pg"}, today=date(2031, 12, 1))["created"] == 0
         bonus = sb.bonuses(db, rep)[0]
         assert Decimal(str(bonus["bonus_usd"])) == 50 and bonus["eligible_count"] == 2
         sb.action(db, F, {"id": bonus["id"], "decision": "approved", "reason": "ok"}, today=date(2031, 12, 2))
-        sb.pay(db, F, {"id": bonus["id"], "amount_usd": "50", "reference": "PG-" + tag, "reason": "havale"}, today=date(2031, 12, 3))
+        approved = sb.bonuses(db, rep)[0]
+        assert approved["bonus_try_minor"] == 212500 and Decimal(str(approved["fx_rate"])) == Decimal("42.5000")
+        sb.pay(db, F, {"id": bonus["id"], "amount_try": "2.125,00", "reference": "PG-" + tag, "reason": "havale"}, today=date(2031, 12, 3))
         assert sb.bonuses(db, rep)[0]["status"] == "paid"
         # partial refund: commission and basis follow the real collection; ledger shows the overpayment
         sales.partial_refund(db, F, {"collection_id": commissions[1], "refunded_minor": "50000", "reason": "pg kısmi iade"})
@@ -112,7 +118,12 @@ def test_success_bonus_ledger_and_constraints_on_postgres():
         sb.accrue(db, F, {"month": month, "reason": "iade sonrası"}, today=date(2031, 12, 4))
         rev2 = [b for b in sb.bonuses(db, rep) if b["status"] != "reversed"][0]
         assert Decimal(str(rev2["bonus_usd"])) == 25 and rev2["revision"] == 2
-        assert sb.ledger(db, rep.id, month)["outstanding"] == Decimal("-25.00")
+        sb.action(db, F, {"id": rev2["id"], "decision": "approved", "reason": "ok"}, today=date(2031, 12, 5))
+        assert sb.ledger(db, rep.id, month)["outstanding"] == -106250
+        pending_id = "pend" + tag
+        db.execute("INSERT INTO sales_success_bonuses(id,owner_id,company_id,month,revision,eligible_basis_usd,bonus_usd,tier_floor_usd,"
+                   "eligible_count,tariff_version,status,accrued_by,accrued_at,reason) VALUES(?,?,?,'2031-10',1,600,25,500,1,'v','pending','1',0,'r')",
+                   (pending_id, rep.id, company))
         for sql, err, match in (
             ("INSERT INTO sales_success_bonuses(id,owner_id,company_id,month,revision,eligible_basis_usd,bonus_usd,tier_floor_usd,"
              "eligible_count,tariff_version,status,accrued_by,accrued_at,reason) VALUES('dup{t}','{r}',{c},'{m}',9,1050,50,1000,2,'v','pending','1',0,'r')",
@@ -120,18 +131,24 @@ def test_success_bonus_ledger_and_constraints_on_postgres():
             ("INSERT INTO sales_success_bonuses(id,owner_id,company_id,month,revision,eligible_basis_usd,bonus_usd,tier_floor_usd,"
              "eligible_count,tariff_version,status,accrued_by,accrued_at,reason) VALUES('bad{t}','{r}',{c},'2031-10',1,1050,60,1000,2,'v','pending','1',0,'r')",
              psycopg2.IntegrityError, "check"),
+            ("INSERT INTO sales_success_bonuses(id,owner_id,company_id,month,revision,eligible_basis_usd,bonus_usd,tier_floor_usd,"
+             "eligible_count,tariff_version,status,accrued_by,accrued_at,reason) VALUES('old{t}','{r}',{c},'2026-12',1,5000,500,5000,1,'v','pending','1',0,'r')",
+             psycopg2.IntegrityError, "check"),
             ("INSERT INTO sales_success_bonus_payments VALUES('p{t}','{r}',{c},'{m}',NULL,'payment',-5,NULL,'NEG{t}','r','1',0)",
              psycopg2.IntegrityError, "check"),
+            ("UPDATE sales_success_bonuses SET status='approved' WHERE id='{b}'", psycopg2.IntegrityError, "check"),
             ("DELETE FROM sales_success_bonus_items", psycopg2.DatabaseError, "append-only"),
-            ("UPDATE sales_success_bonus_payments SET amount_usd=1", psycopg2.DatabaseError, "append-only"),
+            ("UPDATE sales_success_bonus_payments SET amount_minor=1", psycopg2.DatabaseError, "append-only"),
             ("DELETE FROM sales_collection_refunds", psycopg2.DatabaseError, "append-only"),
             ("UPDATE sales_subscription_types SET sale_type='acquisition'", psycopg2.DatabaseError, "append-only"),
-            ("DELETE FROM sales_success_bonus_settings", psycopg2.DatabaseError, "append-only"),
         ):
             db.execute("SAVEPOINT attempt")
             with pytest.raises(err, match=match):
-                db.execute(sql.format(t=tag, r=rep.id, c=company, m=month))
+                db.execute(sql.format(t=tag, r=rep.id, c=company, m=month, b=pending_id))
             db.execute("ROLLBACK TO SAVEPOINT attempt")
+        triggers = {r[0] for r in db.execute("SELECT tgname FROM pg_trigger WHERE tgname LIKE 'sales_%immutable'").fetchall()}
+        assert {"sales_subscription_types_immutable", "sales_collection_refunds_immutable", "sales_success_bonus_items_immutable",
+                "sales_success_bonus_payments_immutable", "sales_success_bonus_project_decisions_immutable"} <= triggers
     finally:
         db.raw.rollback()
         db.close()

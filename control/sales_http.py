@@ -516,7 +516,7 @@ def bonus_fmt(value):
 
 def bonus_progress_card(c, db, actor, month=None):
     """Representative: own month figures only (owner + company filter in success_bonus.month_rows).
-    Current calculations are labelled as estimates; only an accrued bonus is shown as final."""
+    Current calculations are labelled as estimates; only a finalised (approved) bonus is shown as final."""
     from . import success_bonus as sb
     month = month or sb.month_of()
     mine = [s for s in sb.summarize(sb.month_rows(db, month, actor)) if s['owner_id'] == actor.id] or [None]
@@ -524,23 +524,33 @@ def bonus_progress_card(c, db, actor, month=None):
     basis = s['eligible_basis'] if s else 0
     t = sb.tier(basis)
     commission = Decimal(str(s['commission'])) if s else Decimal(0)
-    final = [b for b in sb.bonuses(db, actor, month) if b['status'] != 'reversed'] if sb.ready(db) else []
-    bonus_label = ('Kesinleşmiş başarı primi (CONTROL tahakkuku)', sb.fmt(final[0]['bonus_usd'])) if final else \
-        ('Tahmini başarı primi (kesinleşmemiş)', sb.fmt(t['bonus']))
-    total = commission + (Decimal(str(final[0]['bonus_usd'])) if final else t['bonus'])
+    active = [b for b in sb.bonuses(db, actor, month) if b['status'] != 'reversed'] if sb.ready(db) else []
+    final = [b for b in active if b['status'] in ('approved', 'paid')]
+    in_force = sb.in_force(month)
+    if final:
+        b = final[0]
+        bonus_row = ('Kesinleşmiş başarı primi', f"{sb.fmt(b['bonus_usd'])} · {sb.try_text(b['bonus_try_minor'])} "
+                     f"(TCMB {b['fx_rate']} / {b['fx_date']})")
+        bonus_usd = Decimal(str(b['bonus_usd']))
+    elif not in_force:
+        bonus_row = ('Başarı primi', 'Yürürlük öncesi: bu ay için prim oluşmaz (0,00 USD)')
+        bonus_usd = Decimal(0)
+    else:
+        bonus_row = ('Tahmini başarı primi (kesinleşmemiş)', sb.fmt(t['bonus']) + (' · tahakkuk edildi, onay bekliyor' if active else ''))
+        bonus_usd = t['bonus']
     rows = [('Aylık gerçekleşen uygun satış', sb.fmt(basis)), ('Normal komisyon kazancı (doğrulanmış tahsilatlar)', sb.fmt(commission)),
-            bonus_label,
+            bonus_row,
             ('Bir sonraki prim kademesi', f"{sb.fmt(t['next_floor'])} → {sb.fmt(t['next_bonus'])}" if t['next_floor'] is not None else 'En yüksek kademe'),
             ('Sonraki kademe için gereken satış', sb.fmt(t['remaining']) if t['remaining'] is not None else '—'),
-            ('Toplam hak edilen kazanç' if final else 'Tahmini toplam kazanç (kesinleşmemiş)', sb.fmt(total))]
+            ('Toplam hak edilen kazanç' if final else 'Tahmini toplam kazanç (kesinleşmemiş)', sb.fmt(commission + bonus_usd))]
+    note = ('<p><small>Başarı primi 01.01.2027’de yürürlüğe girer; önceki aylar için prim oluşmaz. Prim ay kapandıktan sonra CONTROL '
+            'tahakkuku ve onayıyla kesinleşir, onay günündeki TCMB USD döviz satış kuruyla TL’ye çevrilir ve takip eden ayın 1–15’i '
+            'arasında ödenir. İade/iptal incelemesindeki tahsilatlar ve yenilemeler matraha dahil değildir.</small></p>')
     pending = s['pending_decision'] if s else 0
-    note = ('<p><small>Başarı primi ay kapandıktan sonra CONTROL tahakkuku ve onayıyla kesinleşir. Tahmini tutarlar doğrulanmış '
-            'tahsilatlara göre anlıktır; iade/iptal incelemesindeki tahsilatlar ve yenilemeler matraha dahil değildir.</small></p>')
     if pending:
-        note += (f'<p><small>{pending} satış (ikinci ürün, paket yükseltme veya özel proje) için başarı primi uygunluğu kurucu kararı '
-                 'bekliyor; bu satışlar tahmine dahil değildir.</small></p>')
+        note += f'<p><small>{pending} özel proje satışı için başarı primi kapsamı kurucu onayı bekliyor; tahmine dahil değildir.</small></p>'
     return c.card(f'Aylık başarı primi — {sb.month_label(month)}',
-                  c.table(('Gösterge','Tutar (USD)'), [[c.e(a), '<strong>'+c.e(b)+'</strong>'] for a, b in rows])
+                  c.table(('Gösterge','Tutar'), [[c.e(a), '<strong>'+c.e(b)+'</strong>'] for a, b in rows])
                   + _progress_bar(c, t) + note)
 
 
@@ -550,7 +560,7 @@ def bonus_section(c, db, actor, f, inp, month=None):
     base = '/satis' if actor.founder else '/sales'
     picker = (f'<form method="get" action="{base}"><input type="hidden" name="tab" value="bonus">'
               f'<label>Ay <input type="month" name="month" value="{c.e(month)}" required></label> <button>Göster</button></form>')
-    out = c.card('Başarı primi tarifesi (kurucu onayı 03.12.2026, kilitli)',
+    out = c.card('Başarı primi tarifesi (kurucu onayı 03.12.2026, kilitli; yürürlük 01.01.2027)',
                  c.table(('Aylık uygun satış matrahı (USD)', 'Üst sınır', 'Başarı primi (USD)'),
                          [[c.e(a), c.e(b), c.e(x)] for a, b, x in sb.tariff_rows()])
                  + '<ul>' + ''.join(f'<li>{c.e(r)}</li>' for r in sb.RULES) + '</ul>')
@@ -560,77 +570,87 @@ def bonus_section(c, db, actor, f, inp, month=None):
     if not actor.founder:
         out = bonus_progress_card(c, db, actor, month) + picker + out
         out += c.card('Bu ay matraha giren ve girmeyen tahsilatlarım', sales_table(c, 'Bu ay doğrulanmış tahsilatınız yok.',
-            ('Tahsilat tarihi','Müşteri','Dönem','Komisyon matrahı (USD, iade sonrası)','Başarı primi matrahı'),
+            ('Tahsilat tarihi','Müşteri','Dönem','Başarı primi matrahı (USD, iade sonrası)','Durum'),
             [[c.e(str(r['collected_on'])[:10]), c.e(r['customer']), str(r['period']),
               c.e(sb.fmt(r['net_basis']) if r['net_basis'] is not None else '—'), c.e(r['reason'])] for r in rows]))
-        out += c.card('Kesinleşmiş başarı primlerim', sales_table(c, 'Henüz tahakkuk etmiş başarı priminiz yok.',
-            ('Ay','Uygun satış (USD)','Prim (USD)','Ödenen (USD)','Kalan (USD)','Durum','Ödeme tarihi'),
+        out += c.card('Kesinleşmiş başarı primlerim', sales_table(c, 'Henüz kesinleşmiş başarı priminiz yok.',
+            ('Ay','Uygun satış (USD)','Prim (USD)','Prim (TL, sabit kur)','Ödenen (TL)','Kalan (TL)','Durum','Ödeme tarihi'),
             [[c.e(sb.month_label(b['month'])), c.e(sb.fmt(b['eligible_basis_usd'])), c.e(sb.fmt(b['bonus_usd'])),
-              c.e(sb.fmt(b['settled'])), c.e(sb.fmt(b['outstanding'])), c.e(sb.STATUS[b['status']]), c.e(b['paid_on'] or '—')]
-             for b in sb.bonuses(db, actor) if b['status'] != 'reversed']))
+              c.e(sb.try_text(b['bonus_try_minor'])), c.e(sb.try_text(b['settled'])), c.e(sb.try_text(b['outstanding'])),
+              c.e(sb.STATUS[b['status']]), c.e(b['paid_on'] or '—')]
+             for b in sb.bonuses(db, actor) if b['status'] in ('approved', 'paid')]))
         return out
-    effective = sb.effective_month(db)
-    if effective:
-        out += c.card('Yürürlük', f'<p>Başarı primi yürürlük ayı: <strong>{c.e(sb.month_label(effective))}</strong> (kurucu kaydı, değiştirilemez).</p>')
-    else:
-        out += c.card('Yürürlük (kurucu kararı bekliyor)',
-                      '<p role="status">İlk yürürlük ayı kaydedilmeden tahakkuk yapılamaz. Ekranlardaki tutarlar tahminidir.</p>'
-                      + f('bonus_effective', inp('month', 'Yürürlük ayı (YYYY-AA)') + inp('confirm', 'Onay metni: YÜRÜRLÜK YYYY-AA')
-                          + inp('reason', 'Kurucu kararı / dayanak'), 'Yürürlük ayını kaydet'))
     summary = sb.summarize(rows)
     accrued = {b['owner_id']: b for b in sb.bonuses(db, actor, month) if b['status'] != 'reversed'}
     body = []
     for s in summary:
         b = accrued.get(s['owner_id'])
-        final = c.e(sb.fmt(b['bonus_usd'])) if b else '—'
-        state = (sb.STATUS[b['status']] if b else ('Ay devam ediyor (tahmini)' if month >= sb.month_of()
-                 else ('Tahakkuk bekliyor' if s['bonus'] > 0 else 'Prim yok')))
+        final = f"{sb.fmt(b['bonus_usd'])} · {sb.try_text(b['bonus_try_minor'])}" if b and b['status'] in ('approved', 'paid') else '—'
+        if not sb.in_force(month):
+            state = 'Yürürlük öncesi (01.01.2027) — prim oluşmaz'
+        elif b:
+            state = sb.STATUS[b['status']]
+        else:
+            state = 'Ay devam ediyor (tahmini)' if month >= sb.month_of() else ('Tahakkuk bekliyor' if s['bonus'] > 0 else 'Prim yok')
         if s['pending_decision']:
-            state += f' · {s["pending_decision"]} satış kurucu kararı bekliyor'
+            state += f' · {s["pending_decision"]} özel proje kurucu onayı bekliyor'
         if s['held']:
             state += f' · {s["held"]} tahsilat iade incelemesinde'
-        body.append([c.e(s['rep']), c.e(sb.fmt(s['eligible_basis'])), c.e(sb.fmt(s['commission'])), c.e(sb.fmt(s['bonus'])), final,
-                     c.e(sb.fmt(s['earning'])), c.e(sb.fmt(s['ernasa'])), c.e(state), str(s['review'])])
+        bonus = s['bonus'] if sb.in_force(month) else Decimal(0)
+        body.append([c.e(s['rep']), c.e(sb.fmt(s['eligible_basis'])), c.e(sb.fmt(s['commission'])), c.e(sb.fmt(bonus)), c.e(final),
+                     c.e(sb.fmt(s['commission'] + bonus)), c.e(sb.fmt(s['total_basis'] - s['commission'] - bonus)), c.e(state), str(s['review'])])
     out = picker + out + c.card(f'Temsilci bazında aylık özet — {sb.month_label(month)}',
         '<p><strong>Güncel hesap</strong> sütunları doğrulanmış tahsilatlardan anlık hesaplanır ve tahminidir; '
-        '<strong>Kesinleşmiş prim</strong> yalnız CONTROL tahakkukundan gelir ve sonradan yeniden hesaplanmaz. '
+        '<strong>Kesinleşmiş prim</strong> yalnız CONTROL onayından (sabit TCMB kuru) gelir ve sonradan yeniden hesaplanmaz. '
         'Normal komisyon: ay içindeki doğrulanmış, ters kayıt olmayan USD komisyonlar (yenilemeler dahil, kısmi iadeler düşülmüş). '
         'ERNASA’ya kalan: USD komisyon matrahı toplamı − normal komisyon − başarı primi (KDV, banka ve ödeme sağlayıcısı maliyetleri hariç).</p>'
         + sales_table(c, 'Bu ay doğrulanmış tahsilat yok.',
                       ('Temsilci','Aylık uygun satış matrahı (güncel)','Normal komisyon','Başarı primi (güncel hesap)','Kesinleşmiş prim',
                        'Toplam temsilci kazancı (güncel)','ERNASA’ya kalan (güncel)','Durum','USD matrahsız (inceleme)'), body))
-    if month < sb.month_of() and effective and month >= effective:
+    projects = [r for r in rows if r['category'] == 'project']
+    if projects:
+        out += c.card('Özel projeler — başarı primi kapsamı (kurucu onayı)', sales_table(c, '', ('Tahsilat','Temsilci','Müşteri','Karar'),
+            [[c.e(str(r['collected_on'])[:10]), c.e(r['rep_name'] or r['owner_id']), c.e(r['customer']),
+              f('bonus_project', c.hidden('commission_id', r['commission_id']) + c.hidden('decision', 'included')
+                + inp('basis_usd', 'Prim matrahı (USD, KDV hariç)') + inp('reason', 'Kurucu onayı / dayanak'), 'Prim kapsamına al')
+              + f('bonus_project', c.hidden('commission_id', r['commission_id']) + c.hidden('decision', 'excluded')
+                  + inp('reason', 'Kurucu kararı'), 'Kapsam dışı bırak')] for r in projects]))
+    if sb.in_force(month) and month < sb.month_of():
         out += c.card('Ay sonu tahakkuku', f('bonus_accrue', c.hidden('month', month) + inp('reason', 'Tahakkuk gerekçesi / dayanağı'),
                                              f'{sb.month_label(month)} primlerini tahakkuk ettir')
-                      + '<p><small>Aynı temsilci ve ay için ikinci aktif prim oluşmaz. Kurucu kararı bekleyen satışı, USD matrahsız '
+                      + '<p><small>Aynı temsilci ve ay için ikinci aktif prim oluşmaz. Kurucu onayı bekleyen özel projesi, USD matrahsız '
                         'kaydı veya iade incelemesindeki tahsilatı olan temsilcinin ayı tahakkuk ettirilmez.</small></p>')
     history = []
     for b in sb.bonuses(db, actor):
         acts = ''
         review = b['status'] != 'reversed' and sb.review_needed(db, b)
         if b['status'] == 'pending' and not review:
-            acts = f('bonus_action', c.hidden('id', b['id']) + c.hidden('decision', 'approved') + inp('reason', 'Onay gerekçesi'), 'Onayla')
+            acts = f('bonus_action', c.hidden('id', b['id']) + c.hidden('decision', 'approved') + inp('reason', 'Onay gerekçesi'),
+                     'Onayla ve kesinleştir (TCMB kuru sabitlenir)')
         elif b['status'] == 'approved' and not review and b['outstanding'] > 0:
-            acts = f('bonus_pay', c.hidden('id', b['id']) + inp('amount_usd', f'Ödenen tutar (USD, en çok {sb.fmt(b["outstanding"])})')
+            acts = f('bonus_pay', c.hidden('id', b['id']) + inp('amount_try', f'Ödenen tutar (TL, en çok {sb.try_text(b["outstanding"])})')
                      + inp('reference', 'Ödeme referansı (benzersiz)') + inp('reason', 'Ödeme dayanağı'), 'Ödemeyi kaydet')
         if b['status'] != 'reversed':
             acts += f('bonus_action', c.hidden('id', b['id']) + c.hidden('decision', 'reversed') + inp('reason', 'Ters kayıt gerekçesi'), 'Ters kayıt')
         flag = ' · <strong>İade/iptal sonrası inceleme gerekli</strong>' if review else ''
         if b['status'] != 'reversed' and b['outstanding'] < 0:
-            flag += f' · <strong>Fazla ödeme {c.e(sb.fmt(-b["outstanding"]))} — mahsup bekliyor</strong>'
+            flag += f' · <strong>Fazla ödeme {c.e(sb.try_text(-b["outstanding"]))} — mahsup bekliyor</strong>'
+        start, end = sb.payment_window(b['month'])
         history.append([c.e(sb.month_label(b['month'])), c.e(b['rep_name'] or b['owner_id']), str(b['revision']),
-                        c.e(sb.fmt(b['eligible_basis_usd'])), c.e(sb.fmt(b['bonus_usd'])), c.e(sb.fmt(b['settled'])),
-                        c.e(sb.fmt(b['outstanding'])), c.e(sb.STATUS[b['status']]) + flag, c.e(b['paid_on'] or '—'), acts])
-    out += c.card('Kesinleşmiş primler: bekleyen, ödenen ve geçmiş', sales_table(c, 'Henüz tahakkuk etmiş başarı primi yok.',
-        ('Ay','Temsilci','Sürüm','Uygun satış (USD)','Prim (USD)','Ödenen + mahsup (USD)','Kalan (USD; eksi = fazla ödeme)','Durum',
-         'Ödeme tarihi','CONTROL'), history))
+                        c.e(sb.fmt(b['eligible_basis_usd'])), c.e(sb.fmt(b['bonus_usd'])),
+                        c.e(f"{sb.try_text(b['bonus_try_minor'])} · kur {b['fx_rate']} ({b['fx_date']})" if b['bonus_try_minor'] else '—'),
+                        c.e(sb.try_text(b['settled'])), c.e(sb.try_text(b['outstanding'])), c.e(sb.STATUS[b['status']]) + flag,
+                        c.e(f"{start:%d.%m.%Y}–{end:%d.%m.%Y}"), c.e(b['paid_on'] or '—'), acts])
+    out += c.card('Tahakkuk edilen primler: bekleyen, ödenen ve geçmiş', sales_table(c, 'Henüz tahakkuk etmiş başarı primi yok.',
+        ('Ay','Temsilci','Sürüm','Uygun satış (USD)','Prim (USD)','Prim (TL, sabit kur)','Ödenen + mahsup (TL)','Kalan (TL; eksi = fazla ödeme)',
+         'Durum','Ödeme penceresi','Ödeme tarihi','CONTROL'), history))
     ledger_rows = sb.payments(db, actor)
     out += c.card('Prim ödeme ve mahsup defteri (silinemez)', sales_table(c, 'Henüz prim ödemesi veya mahsup kaydı yok.',
-        ('Ay','Temsilci','Tür','Tutar (USD)','Karşı ay','Referans','Açıklama'),
+        ('Ay','Temsilci','Tür','Tutar (TL)','Karşı ay','Referans','Açıklama'),
         [[c.e(sb.month_label(r['month'])), c.e(r['owner_id']), 'Ödeme' if r['kind'] == 'payment' else 'Mahsup',
-          c.e(sb.fmt(r['amount_usd'])), c.e(r['counter_month'] or '—'), c.e(r['reference']), c.e(r['reason'])] for r in ledger_rows])
+          c.e(sb.try_text(r['amount_minor'])), c.e(r['counter_month'] or '—'), c.e(r['reference']), c.e(r['reason'])] for r in ledger_rows])
         + f('bonus_offset', inp('owner_id', 'Temsilci kaydı') + inp('from_month', 'Fazla ödeme olan ay (YYYY-AA)')
-            + inp('to_month', 'Mahsup edilecek ay (YYYY-AA)') + inp('amount_usd', 'Tutar (USD)') + inp('reason', 'Mahsup gerekçesi'),
+            + inp('to_month', 'Mahsup edilecek ay (YYYY-AA)') + inp('amount_try', 'Tutar (TL)') + inp('reason', 'Mahsup gerekçesi'),
             'Fazla ödemeyi mahsup et'))
     return out
 

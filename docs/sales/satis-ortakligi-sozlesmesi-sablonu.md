@@ -1,4 +1,4 @@
-# ERNASA Satış Ortaklığı Sözleşmesi — Şablon (Sürüm 2026-11-27b, komisyon politikası güncel)
+# ERNASA Satış Ortaklığı Sözleşmesi — Şablon (Sürüm 2026-12-03, komisyon politikası ve aylık başarı primi güncel)
 
 > **Kullanım notu:** Bu şablon yalnızca bu tarihten sonra imzalanacak **yeni** satış ortaklığı sözleşmelerinde
 > kullanılır. Mevcut imzalı sözleşmeler tek taraflı olarak değiştirilmez; değişiklik ancak tarafların yazılı
@@ -54,6 +54,17 @@ sonradan oluşan kur farkından sorumlu değildir.
 
 *Örnek:* Starter, %25 → 25,00 USD. Satışta uygulanan kur 50,77 TL → kesinleşen hak ediş 1.269,25 TL. Ödeme
 gününde kur 54 TL veya 48 TL olsa da ödenecek tutar 1.269,25 TL'dir.
+
+4.3a. **Kısmi iade.** Kısmi iade halinde komisyon ve başarı primi matrahı gerçekten tahsil edilen tutara göre
+orantılı düzeltilir; önceki finansal kayıtlar silinmez, ödenmiş tutardan geri alınacak kısım kayda geçirilir.
+Abonelikler aylık ve peşindir; yenilenmeyen abonelik dönem sonunda sona erer, yalnız yenilememe nedeniyle
+otomatik veya oransal iade yapılmaz; istisnai iadeler ERNASA (CONTROL) kararıyla yapılır, yasal iade hakları saklıdır.
+
+4.3b. **Aylık başarı primi.** Satış Ortağı, normal komisyondan bağımsız olarak Ek-2'deki kilitli tarifeye göre aylık
+başarı primi kazanır. Başarı primi 01.01.2027'de yürürlüğe girer, bitiş tarihi yoktur ve bu Sözleşme yürürlükte
+olduğu sürece geçerlidir; geriye dönük prim oluşmaz. Prim, ay kapandıktan sonra ERNASA onayıyla kesinleşir;
+kesinleşme tarihindeki TCMB USD döviz satış kuruyla TL'ye çevrilip sabitlenir ve takip eden ayın 1–15'i arasında
+ödenir. Eski 60 günlük kampanya uygulanmaz.
 
 4.4. **Hak edişin doğmaması.** Doğrulanmamış tahsilat, test ödemesi, iade veya iptal incelemesindeki tahsilat ve
 kur bilgisi doğrulanamayan işlem için kesin hak ediş doğmaz. İade/iptal halinde ilgili hak ediş ERNASA kaydında
@@ -122,7 +133,7 @@ USD komisyon iki ondalık basamağa yuvarlanır (yarım ve üzeri yukarı); TL k
 kuru ile hesaplanıp kuruşa yuvarlanır. Ödeme günündeki kur değişikliği kesinleşen TL tutarını etkilemez.
 
 
-## Ek-2 – Aylık başarı primi (kurucu onayı 03.12.2026, kilitli tarife)
+## Ek-2 – Aylık başarı primi (kurucu onayları 03.12.2026, kilitli tarife, yürürlük 01.01.2027)
 | Aylık uygun satış matrahı | Başarı primi |
 |---|---:|
 | 0,00 USD – 499,99 USD | 0,00 USD |
@@ -137,12 +148,16 @@ kuru ile hesaplanıp kuruşa yuvarlanır. Ödeme günündeki kur değişikliği 
 | 20.000,00 USD ve üzeri | 1.500,00 USD |
 
 - Başarı primi kalıcı bir kazanç modelidir: bitiş tarihi yoktur, satış ortaklığı sözleşmesi yürürlükte olduğu sürece geçerlidir.
+- Yürürlük tarihi 01.01.2027'dir; önceki dönemler için geriye dönük başarı primi oluşturulmaz.
 - Normal komisyonlardan bağımsız ek kazançtır; normal komisyon kuralları değişmez.
 - Her takvim ayında sıfırlanır (Türkiye saati); yalnız ulaşılan en yüksek kademe uygulanır, primler birikimli değildir.
-- Matrah: ay içinde tahsil edilmiş ve iade edilmemiş uygun yeni satışların USD komisyon matrahı (KDV, banka ve ödeme sağlayıcısı maliyetleri hariç; kısmi iadede gerçek tahsilata göre düzeltilir). Yenilemeler dahil değildir.
-- Uygun yeni satış: yeni müşterinin ilk aboneliği ve önceki aboneliği gerçekten sona ermiş müşterinin farklı bir takvim ayında yeniden kazanılması. Aynı ay içinde iptal ve yeniden abonelik yeni satış sayılmaz.
-- Prim ay kapandıktan sonra CONTROL tarafından tahakkuk ettirilir; aynı ay için ikinci prim ödenmez. Sözleşme süresince usulüne uygun kazanılmış hak edişler korunur.
-- Eşleşen satış türleri: yeni müşterinin ilk aboneliği ve gerçek yeniden kazanım. İkinci ürün, paket yükseltme farkı ve
-  özel proje gelirlerinin başarı primine dahil olup olmayacağı kurucu kararı bekler; karar verilene kadar bu satışların
-  bulunduğu ay tahakkuk ettirilmez.
-- Sales Hub'da ay içindeki prim **tahminidir**; prim ay kapandıktan sonra CONTROL tahakkuku ve onayıyla kesinleşir.
+- Matrah: ay içinde tahsil edilmiş ve iade edilmemiş uygun satışların USD komisyon matrahı (KDV, banka ve ödeme sağlayıcısı maliyetleri hariç; kısmi iadede gerçek tahsilata göre düzeltilir). Yenilemeler dahil değildir.
+- Uygun satışlar: yeni müşterinin ilk aboneliği, önceki aboneliği gerçekten sona ermiş müşterinin farklı bir takvim ayında yeniden kazanılması, aynı müşteriye ikinci ürün satışı ve paket yükseltmesinde doğrulanmış, KDV hariç tahsil edilen fark. Aynı ay içinde iptal ve yeniden abonelik yeni satış sayılmaz.
+- Özel projeler yalnız kurucu onayıyla başarı primi kapsamına alınır.
+- Prim ay kapandıktan sonra CONTROL tarafından tahakkuk ettirilir; kesinleşme (CONTROL onayı) tarihindeki TCMB USD döviz satış kuruyla TL'ye çevrilir ve kur sabitlenir. Ödeme takip eden ayın 1–15'i arasında yapılır.
+- Aynı ay için ikinci prim ödenmez; eski 60 günlük kampanya kapalıdır, aylık başarı primiyle mükerrer ödeme yapılmaz. Sözleşme süresince usulüne uygun kazanılmış hak edişler korunur.
+- Örnek: Ocak 2027'de 650 USD uygun satış yapan temsilci 162,50 USD normal komisyon ve 25 USD başarı primi kazanır.
+  Prim Şubat başında CONTROL onayıyla kesinleşir; onay günündeki TCMB USD döviz satış kuru (ör. 42,00) ile 1.050,00 TL
+  olarak sabitlenir ve 1–15 Şubat arasında ödenir.
+- Sales Hub'da ay içindeki prim **tahminidir**; yalnız CONTROL onayıyla kesinleşen prim kesinleşmiş kazanç olarak gösterilir.
+- İade veya kısmi iade sonrası prim yeniden incelenir; fazla ödeme silinmez, sonraki aylara mahsup edilir.

@@ -83,12 +83,25 @@ def faq_entries():
         ["Mevcut müşteriye ikinci bir ürün satıldığında komisyon?",
          f"İkinci ürünün ilk abonelik döneminde komisyon %0, sonraki uygun dönemlerde %5’tir (ör. Eğitim Platformu Starter "
          f"{money(edu)} USD: ilk dönem 0,00 USD, sonra {money(pct(edu, 5))} USD). İlk ürünün %5 devam komisyonu ayrıca sürer."],
+        ["Aylık başarı primi nasıl hesaplanır?", success_bonus_text()],
         ["WhatsApp API modülleri komisyona dahil mi?",
          "Hayır. WhatsApp API modülleri hiçbir dönemde komisyon matrahına girmez."],
         ["Enterprise paketi nedir?",
          f"Katalogdaki en kapsamlı HR FLOW paketidir (komisyon matrahı {money(p)} USD/ay). Fiyat ve kapsam her teklifte "
          "güncel onaylı katalogdan doğrulanır."],
     ]
+
+
+def success_bonus_text():
+    """Aylık başarı primi — tek kaynak CONTROL (control/success_bonus.py)."""
+    from control import success_bonus as sb
+    tiers = " · ".join(f"{money(floor)} USD → {money(bonus)} USD" for floor, bonus in sb.TIERS[1:])
+    return ("Normal komisyondan bağımsız ek kazançtır; 01.01.2027'de yürürlüğe girer, bitiş tarihi yoktur ve geriye dönük "
+            "prim oluşmaz. Her takvim ayında (Türkiye saati) sıfırlanır; yalnız ulaşılan en yüksek kademe ödenir. Matrah: "
+            "tahsil edilmiş ve iade edilmemiş yeni müşteri, gerçek yeniden kazanım, ikinci ürün ve doğrulanmış yükseltme farkı "
+            "(KDV hariç USD; yenilemeler hariç; özel projeler yalnız kurucu onayıyla). Kademeler: " + tiers + ". Prim CONTROL "
+            "onayıyla kesinleşir, o günkü TCMB USD döviz satış kuruyla TL'ye sabitlenir ve takip eden ayın 1–15'i arasında "
+            "ödenir. Eski 60 günlük kampanya kapalıdır.")
 
 
 def _basis(code, product="hr_flow"):

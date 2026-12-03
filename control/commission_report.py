@@ -184,6 +184,8 @@ POLICY_RULES = (
     "sayılmaz (%5); aktif aboneliğin uzatılması ve kesintisiz yenilemeler %5'tir. Türkiye saati esas alınır.",
     "Bu gerçek yeniden kazanım dışında aynı müşteriye ikinci kez %25 müşteri kazanım komisyonu uygulanmaz.",
     "Kısmi iadede komisyon ve başarı primi matrahı gerçek tahsilat tutarına göre düzeltilir; önceki kayıtlar silinmez.",
+    "Aylık başarı primi normal komisyondan bağımsız ek kazançtır (kilitli tarife, yürürlük 01.01.2027); kuralları "
+    "CONTROL › Başarı primi sekmesindedir. Eski 60 günlük kampanya kapalıdır.",
     "Komisyon matrahları ve oranları USD bazındadır; KDV ve fiyata dahil ödeme sistemi maliyetleri matraha dahil değildir. "
     "WhatsApp API modülleri komisyon dışıdır. Tahsilat doğrulanmadan hak ediş oluşmaz.",
 )

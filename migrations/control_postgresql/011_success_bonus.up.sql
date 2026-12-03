@@ -43,16 +43,6 @@ CREATE OR REPLACE TRIGGER sales_collection_refunds_immutable
 BEFORE UPDATE OR DELETE ON ernasa_control.sales_collection_refunds
 FOR EACH ROW EXECUTE FUNCTION ernasa_control.sales_reject_history_mutation();
 
-CREATE TABLE IF NOT EXISTS ernasa_control.sales_success_bonus_settings (
-    key TEXT PRIMARY KEY,
-    value TEXT NOT NULL,
-    set_by TEXT NOT NULL,
-    set_at BIGINT NOT NULL
-);
-CREATE OR REPLACE TRIGGER sales_success_bonus_settings_immutable
-BEFORE UPDATE OR DELETE ON ernasa_control.sales_success_bonus_settings
-FOR EACH ROW EXECUTE FUNCTION ernasa_control.sales_reject_history_mutation();
-
 CREATE TABLE IF NOT EXISTS ernasa_control.sales_success_bonuses (
     id TEXT PRIMARY KEY,
     owner_id TEXT NOT NULL,
@@ -69,10 +59,17 @@ CREATE TABLE IF NOT EXISTS ernasa_control.sales_success_bonuses (
     accrued_at BIGINT NOT NULL,
     reason TEXT NOT NULL,
     approved_by TEXT,
+    approved_at BIGINT,
+    fx_rate NUMERIC(12, 4) CHECK (fx_rate > 0),
+    fx_date TEXT,
+    fx_source TEXT,
+    bonus_try_minor BIGINT CHECK (bonus_try_minor > 0),
     paid_on TEXT,
     reversed_reason TEXT,
     reversed_at BIGINT,
     UNIQUE (owner_id, month, revision),
+    CHECK (month >= '2027-01'),
+    CHECK (status = 'pending' OR status = 'reversed' OR (fx_rate IS NOT NULL AND bonus_try_minor IS NOT NULL)),
     FOREIGN KEY (company_id, owner_id) REFERENCES ernasa_control.sales_accounts(company_id, id)
 );
 CREATE UNIQUE INDEX IF NOT EXISTS sales_success_bonus_one_active
@@ -87,8 +84,8 @@ CREATE OR REPLACE TRIGGER sales_success_bonus_items_immutable
 BEFORE UPDATE OR DELETE ON ernasa_control.sales_success_bonus_items
 FOR EACH ROW EXECUTE FUNCTION ernasa_control.sales_reject_history_mutation();
 
--- Payment ledger per representative and month: payments (+) and offsets (+/-, always in pairs).
--- outstanding(month) = active bonus - SUM(amount_usd); negative = overpayment awaiting offset.
+-- TRY payment ledger per representative and month: payments (+) and offsets (+/-, always in pairs).
+-- outstanding(month) = fixed TRY of the finalised bonus - SUM(amount_minor); negative = overpayment.
 CREATE TABLE IF NOT EXISTS ernasa_control.sales_success_bonus_payments (
     id TEXT PRIMARY KEY,
     owner_id TEXT NOT NULL,
@@ -96,7 +93,7 @@ CREATE TABLE IF NOT EXISTS ernasa_control.sales_success_bonus_payments (
     month TEXT NOT NULL CHECK (length(month) = 7),
     bonus_id TEXT REFERENCES ernasa_control.sales_success_bonuses(id),
     kind TEXT NOT NULL CHECK (kind IN ('payment', 'offset')),
-    amount_usd NUMERIC(12, 2) NOT NULL CHECK (amount_usd <> 0 AND (kind = 'offset' OR amount_usd > 0)),
+    amount_minor BIGINT NOT NULL CHECK (amount_minor <> 0 AND (kind = 'offset' OR amount_minor > 0)),
     counter_month TEXT,
     reference TEXT NOT NULL UNIQUE,
     reason TEXT NOT NULL,
@@ -108,4 +105,18 @@ CREATE INDEX IF NOT EXISTS sales_success_bonus_payments_month
     ON ernasa_control.sales_success_bonus_payments(owner_id, month);
 CREATE OR REPLACE TRIGGER sales_success_bonus_payments_immutable
 BEFORE UPDATE OR DELETE ON ernasa_control.sales_success_bonus_payments
+FOR EACH ROW EXECUTE FUNCTION ernasa_control.sales_reject_history_mutation();
+
+-- Special projects: success bonus only with an explicit founder decision per sale (once, append-only).
+CREATE TABLE IF NOT EXISTS ernasa_control.sales_success_bonus_project_decisions (
+    commission_id TEXT PRIMARY KEY REFERENCES ernasa_control.sales_commissions(id),
+    decision TEXT NOT NULL CHECK (decision IN ('included', 'excluded')),
+    basis_usd NUMERIC(12, 2) CHECK (basis_usd > 0),
+    reason TEXT NOT NULL,
+    decided_by TEXT NOT NULL,
+    decided_at BIGINT NOT NULL,
+    CHECK ((decision = 'included') = (basis_usd IS NOT NULL))
+);
+CREATE OR REPLACE TRIGGER sales_success_bonus_project_decisions_immutable
+BEFORE UPDATE OR DELETE ON ernasa_control.sales_success_bonus_project_decisions
 FOR EACH ROW EXECUTE FUNCTION ernasa_control.sales_reject_history_mutation();

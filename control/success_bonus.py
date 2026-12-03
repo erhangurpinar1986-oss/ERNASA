@@ -1,24 +1,26 @@
-"""Monthly success bonus (aylık başarı primi) — founder approval 03.12.2026, tariff locked.
+"""Monthly success bonus (aylık başarı primi) — founder approvals 03.12.2026 (tariff locked, final decisions).
 
-Permanent earning model: no end date, valid while the sales partnership agreement is in force, reset every
-calendar month (Europe/Istanbul), only the highest reached tier, independent of the normal commission
-(whose rules are not changed here). Duly earned entitlements are kept for the term of the agreement.
+Permanent earning model: no end date, valid while the sales partnership agreement is in force, in force from
+01.01.2027 (no retroactive bonus for earlier months), reset every calendar month (Europe/Istanbul), only the
+highest reached tier, independent of the normal commission (whose rules and records are not changed here).
 
-Eligibility is decided from the sale itself, never from the commission rate alone:
-  * counted: first collected period of a won customer's first subscription (sale type recorded at booking in
-    sales_subscription_types) and of a genuine re-acquisition, verified and not refunded, USD basis (VAT,
-    bank and payment provider costs excluded), reduced by partial refunds;
-  * pending founder decision (open, NOT counted, accrual of that representative's month is blocked):
-    second product / add-on, package upgrade difference, project revenue;
-  * excluded: renewals (period 2+), same-month cancel + re-subscribe and continuous re-subscriptions,
-    existing customers, held / reversed collections, test payments and duplicate references (never booked
-    as sales rows); rows without a USD snapshot or a recorded sale type are listed for CONTROL review.
+Eligible monthly basis (USD, VAT, bank and payment provider costs excluded, verified and not refunded, first
+collected period only, reduced by partial refunds), decided from the sale type recorded at booking — never
+from the commission rate alone:
+  * new customer's first subscription, genuine re-acquisition (other calendar month), second product sold to
+    the same customer, and the verified, collected upgrade difference;
+  * special projects only with an explicit founder decision per sale (included with a USD basis / excluded);
+    without a decision the representative's month is not accrued;
+  * excluded: renewals, same-month cancel + re-subscribe and continuous re-subscriptions, existing customers,
+    held / reversed collections, test payments, duplicates; rows without a USD snapshot or sale type go to
+    CONTROL review (the month is not accrued).
 
-Accrual: founder action after the month has ended, not before the founder-set effective month, one active
-bonus per representative and month (unique index), counted collections snapshotted. Payments and offsets are
-an append-only ledger per representative and month, so a reversed and re-accrued bonus only pays the
-difference and an overpayment stays visible until it is offset. Approval and payment are refused while a
-counted collection is under refund review. CONTROL is the only source of these rules.
+Accrual after the month has ended (founder), one active bonus per representative and month. Approval is the
+finalisation (kesinleşme): the TCMB USD selling rate of that day is fixed and the TRY entitlement is stored;
+a later revision of the same month reuses the first fixed rate. Payments (TRY) are made on the 1st–15th of the
+following month; a difference arising from a later revision is paid on the 1st–15th of a later month. Payments
+and offsets are an append-only ledger per representative and month, so nothing is paid twice and an
+overpayment stays visible until it is offset. CONTROL is the only source of these rules.
 """
 from datetime import date, datetime
 from decimal import Decimal, ROUND_HALF_UP, InvalidOperation
@@ -30,6 +32,7 @@ from . import sales
 from .ik_bridge import ISTANBUL
 
 TARIFF_VERSION = "2026-12-03"
+EFFECTIVE_MONTH = "2027-01"          # founder decision 03.12.2026: in force from 01.01.2027, nothing retroactive
 CENT = Decimal("0.01")
 # (lower bound of the monthly eligible basis in USD, bonus in USD) — locked by the founder; never change.
 TIERS = (
@@ -48,9 +51,12 @@ STATUS = {"pending": "Onay bekliyor", "approved": "Ödemeye hazır", "paid": "Ö
 CATEGORY = {
     "acquisition": "Yeni müşteri ilk satışı",
     "reacquisition": "Gerçek yeniden kazanım (farklı ay)",
-    "second_product": "İkinci ürün / ek ürün — kurucu kararı bekliyor",
-    "upgrade": "Paket yükseltme farkı — kurucu kararı bekliyor",
-    "project": "Özel proje — kurucu kararı bekliyor",
+    "second_product": "Aynı müşteriye ikinci ürün satışı",
+    "upgrade": "Paket yükseltmesinde doğrulanmış tahsil edilen fark",
+    "project_included": "Özel proje — kurucu onayıyla dahil",
+    "project_excluded": "Özel proje — kurucu kararıyla dahil değil",
+    "project": "Özel proje — kurucu onayı bekliyor",
+    "project_review": "Özel projede karardan sonra iade — CONTROL incelemesi",
     "renewal": "Yenileme / devam eden dönem (dahil değil)",
     "resubscription": "Aynı ay içinde iptal-yeniden abonelik veya kesintisiz devam (yeni satış değil)",
     "no_type": "Satış türü kaydı yok — CONTROL incelemesi",
@@ -58,18 +64,23 @@ CATEGORY = {
     "refunded": "İade/iptal incelemesinde veya ters kayıt",
     "no_usd": "USD matrahı yok (manuel kayıt) — CONTROL incelemesi",
 }
-COUNTED = ("acquisition", "reacquisition")
-PENDING_DECISION = ("second_product", "upgrade", "project")
+COUNTED = ("acquisition", "reacquisition", "second_product", "upgrade", "project_included")
+PENDING_DECISION = ("project", "project_review")
 RULES = (
     "Başarı primi kalıcı bir kazanç modelidir: bitiş tarihi yoktur, satış ortaklığı sözleşmesi yürürlükte olduğu sürece geçerlidir.",
+    "Yürürlük tarihi 01.01.2027'dir; önceki dönemler için geriye dönük başarı primi oluşturulmaz.",
     "Normal komisyonlardan bağımsız ek kazançtır; normal komisyon kuralları değişmez.",
     "Her takvim ayında sıfırlanır (Türkiye saati); yalnız ulaşılan en yüksek kademe uygulanır, primler birikimli değildir.",
-    "Matrah: ay içinde tahsil edilmiş ve iade edilmemiş uygun yeni satışların USD komisyon matrahı (KDV, banka ve ödeme "
+    "Matrah: ay içinde tahsil edilmiş ve iade edilmemiş uygun satışların USD komisyon matrahı (KDV, banka ve ödeme "
     "sağlayıcısı maliyetleri hariç; kısmi iadede gerçek tahsilata göre düzeltilir). Yenilemeler dahil değildir.",
-    "Uygun yeni satış: yeni müşterinin ilk aboneliği ve önceki aboneliği gerçekten sona ermiş müşterinin farklı bir takvim "
-    "ayında yeniden kazanılması. Aynı ay içinde iptal ve yeniden abonelik yeni satış sayılmaz.",
-    "Prim ay kapandıktan sonra CONTROL tarafından tahakkuk ettirilir; aynı ay için ikinci prim ödenmez. Sözleşme "
-    "süresince usulüne uygun kazanılmış hak edişler korunur.",
+    "Uygun satışlar: yeni müşterinin ilk aboneliği, önceki aboneliği gerçekten sona ermiş müşterinin farklı bir takvim ayında "
+    "yeniden kazanılması, aynı müşteriye ikinci ürün satışı ve paket yükseltmesinde doğrulanmış, KDV hariç tahsil edilen fark. "
+    "Aynı ay içinde iptal ve yeniden abonelik yeni satış sayılmaz.",
+    "Özel projeler yalnız kurucu onayıyla başarı primi kapsamına alınır.",
+    "Prim ay kapandıktan sonra CONTROL tarafından tahakkuk ettirilir; kesinleşme (CONTROL onayı) tarihindeki TCMB USD döviz "
+    "satış kuruyla TL'ye çevrilir ve kur sabitlenir. Ödeme takip eden ayın 1–15'i arasında yapılır.",
+    "Aynı ay için ikinci prim ödenmez; eski 60 günlük kampanya kapalıdır, aylık başarı primiyle mükerrer ödeme yapılmaz. "
+    "Sözleşme süresince usulüne uygun kazanılmış hak edişler korunur.",
 )
 MIGRATION = Path(__file__).resolve().parents[1] / "migrations/control_postgresql/011_success_bonus.up.sql"
 
@@ -166,26 +177,12 @@ def ready(db):
     return _has(db, "sales_success_bonuses") and _has(db, "sales_commission_fx")
 
 
-# ---------------------------------------------------------------- effective month (founder decision)
-def effective_month(db):
-    if not _has(db, "sales_success_bonus_settings"):
-        return None
-    row = db.execute("SELECT value FROM sales_success_bonus_settings WHERE key='effective_month'").fetchone()
-    return row["value"] if row else None
+def effective_month(db=None):
+    return EFFECTIVE_MONTH
 
 
-def set_effective(db, actor, data):
-    """Founder: record the first month of the system once (append-only; never changed afterwards)."""
-    sales.admin(actor)
-    month = parse_month(data.get("month"))
-    if str(data.get("confirm", "")).strip() != "YÜRÜRLÜK " + month:
-        sales.fail(f"Onay metni gerekli: YÜRÜRLÜK {month}", 422)
-    reason = sales.text(data, "reason")
-    if effective_month(db):
-        sales.fail("Başarı primi yürürlük ayı daha önce kaydedildi; değiştirilemez.")
-    db.execute("INSERT INTO sales_success_bonus_settings VALUES('effective_month',?,?,?)", (month, str(actor.id), int(time.time())))
-    sales.audit(db, actor, "success_bonus_effective_month", month, reason)
-    return {"effective_month": month}
+def in_force(month):
+    return month >= EFFECTIVE_MONTH
 
 
 # ---------------------------------------------------------------- monthly figures
@@ -196,7 +193,12 @@ def classify(row):
     if row["classification"] != "new":
         return "existing"
     if row["kind"] == "project":
-        return "project"
+        decision = row.get("project_decision")
+        if decision is None:
+            return "project"
+        if decision == "excluded":
+            return "project_excluded"
+        return "project_review" if row.get("refund_count") else "project_included"
     if row["basis_usd"] is None:
         return "no_usd"
     if int(row["period"]) != 1:
@@ -214,19 +216,23 @@ def month_rows(db, month, actor=None):
     fx = _has(db, "sales_commission_fx")
     types = _has(db, "sales_subscription_types")
     refunds = _has(db, "sales_collection_refunds")
+    projects = _has(db, "sales_success_bonus_project_decisions")
     sql = f"""SELECT m.id AS commission_id, m.rate, m.status, m.amount_minor, col.id AS collection_id, col.period, col.held,
                      col.collected_on, col.reference, p.owner_id, p.company_id, a.name AS rep_name, cu.name AS customer,
                      cu.classification, o.kind, s.eligible AS first_product,
                      {'f.basis_usd, f.commission_usd' if fx else 'NULL AS basis_usd, NULL AS commission_usd'},
                      {'t.sale_type' if types else 'NULL'} AS sale_type,
                      {'(SELECT COALESCE(SUM(x.basis_reduction_usd),0) FROM sales_collection_refunds x WHERE x.collection_id=col.id)' if refunds else '0'} AS basis_refund,
-                     {'(SELECT COALESCE(SUM(x.commission_reduction_usd),0) FROM sales_collection_refunds x WHERE x.collection_id=col.id)' if refunds else '0'} AS commission_refund
+                     {'(SELECT COALESCE(SUM(x.commission_reduction_usd),0) FROM sales_collection_refunds x WHERE x.collection_id=col.id)' if refunds else '0'} AS commission_refund,
+                     {'(SELECT COUNT(*) FROM sales_collection_refunds x WHERE x.collection_id=col.id)' if refunds else '0'} AS refund_count,
+                     {'d.decision AS project_decision, d.basis_usd AS project_basis_usd' if projects else 'NULL AS project_decision, NULL AS project_basis_usd'}
               FROM sales_commissions m JOIN sales_collections col ON col.id=m.collection_id
               JOIN sales_proposals p ON p.id=col.proposal_id JOIN sales_opportunities o ON o.id=p.opportunity_id
               JOIN sales_customers cu ON cu.id=o.customer_id LEFT JOIN sales_accounts a ON a.id=p.owner_id
               LEFT JOIN sales_subscriptions s ON s.id=col.subscription_id
               {'LEFT JOIN sales_commission_fx f ON f.commission_id=m.id' if fx else ''}
               {'LEFT JOIN sales_subscription_types t ON t.subscription_id=col.subscription_id' if types else ''}
+              {'LEFT JOIN sales_success_bonus_project_decisions d ON d.commission_id=m.id' if projects else ''}
               WHERE col.collected_on>=? AND col.collected_on<? AND col.reference NOT LIKE 'TEST-%'"""
     params = [start.isoformat(), end.isoformat()]
     if actor is not None and not actor.founder:
@@ -242,7 +248,10 @@ def month_rows(db, month, actor=None):
         row["category"] = classify(row)
         row["reason"] = CATEGORY[row["category"]]
         row["eligible"] = row["category"] in COUNTED
-        row["net_basis"] = None if row["basis_usd"] is None else dec(row["basis_usd"]) - dec(row["basis_refund"] or 0)
+        if row["category"] == "project_included":
+            row["net_basis"] = dec(row["project_basis_usd"])
+        else:
+            row["net_basis"] = None if row["basis_usd"] is None else dec(row["basis_usd"]) - dec(row["basis_refund"] or 0)
         row["net_commission"] = None if row["commission_usd"] is None else dec(row["commission_usd"]) - dec(row["commission_refund"] or 0)
         out.append(row)
     return out
@@ -256,7 +265,7 @@ def summarize(rows):
                                             "eligible_basis": Decimal(0), "eligible": [], "total_basis": Decimal(0),
                                             "commission": Decimal(0), "pending_decision": 0, "review": 0, "held": 0})
         active = r["category"] != "refunded"
-        if active and r["net_basis"] is not None:
+        if active and r["net_basis"] is not None and r["net_commission"] is not None:
             s["total_basis"] += r["net_basis"]
             s["commission"] += r["net_commission"]
         if r["category"] in PENDING_DECISION:
@@ -302,12 +311,14 @@ def active_bonus(db, owner_id, month):
 
 
 def ledger(db, owner_id, month):
-    """entitlement (active bonus), settled (payments + offsets), outstanding (+) / overpaid (-)."""
+    """TRY ledger of a representative-month (kuruş): entitlement = fixed TRY of the active, finalised (approved
+    or paid) bonus; settled = payments + offsets; outstanding (+) or overpaid (-)."""
     active = active_bonus(db, owner_id, month)
-    entitlement = dec(active["bonus_usd"]) if active else Decimal("0.00")
-    settled = dec(db.execute("SELECT COALESCE(SUM(amount_usd),0) FROM sales_success_bonus_payments WHERE owner_id=? AND month=?",
+    final = active is not None and active["status"] in ("approved", "paid") and active["bonus_try_minor"] is not None
+    entitlement = int(active["bonus_try_minor"]) if final else 0
+    settled = int(db.execute("SELECT COALESCE(SUM(amount_minor),0) FROM sales_success_bonus_payments WHERE owner_id=? AND month=?",
                              (owner_id, month)).fetchone()[0])
-    return {"entitlement": entitlement, "settled": settled, "outstanding": entitlement - settled}
+    return {"entitlement": entitlement, "settled": settled, "outstanding": entitlement - settled, "final": final}
 
 
 def payments(db, actor=None):
@@ -343,11 +354,8 @@ def accrue(db, actor, data, today=None):
         sales.fail("Başarı primi tabloları hazır değil.", 503)
     month = parse_month(data.get("month"))
     reason = sales.text(data, "reason")
-    effective = effective_month(db)
-    if not effective:
-        sales.fail("Başarı primi yürürlük ayı kurucu tarafından henüz kaydedilmedi; tahakkuk yapılamaz.")
-    if month < effective:
-        sales.fail(f"{month_label(month)}, başarı primi yürürlük ayından ({month_label(effective)}) önce.")
+    if not in_force(month):
+        sales.fail(f"{month_label(month)} için başarı primi oluşmaz: sistem 01.01.2027'de yürürlüğe girer, geriye dönük prim yoktur.")
     today = today or datetime.now(ISTANBUL).date()
     if today < month_bounds(month)[1]:
         sales.fail("Ay kapanmadan başarı primi tahakkuk ettirilemez (Türkiye saati).")
@@ -385,7 +393,52 @@ def _bonus(db, data):
     return row
 
 
+def try_amount(data, key):
+    """TRY amount typed as 1.234,56 or 1234.56 -> kuruş (positive, at most two decimals)."""
+    raw = str(data.get(key, "")).strip().replace(" ", "").replace("TL", "").replace("₺", "")
+    if "," in raw:
+        raw = raw.replace(".", "").replace(",", ".")
+    try:
+        value = Decimal(raw)
+    except InvalidOperation:
+        sales.fail(f"{key}: geçerli TL tutarı gerekli.", 422)
+    if not value.is_finite() or value <= 0 or value != value.quantize(CENT) or value > Decimal("10000000"):
+        sales.fail(f"{key}: pozitif, en çok iki ondalıklı TL tutarı gerekli.", 422)
+    return int(value * 100)
+
+
+def try_text(minor):
+    if minor is None:
+        return "—"
+    from .commission_report import try_text as t
+    minor = int(minor)
+    return ("−" if minor < 0 else "") + t(abs(minor))
+
+
+def payment_window(month, revision=1, today=None):
+    """1st–15th of the month after the bonus month; a later revision's difference: 1st–15th of any later month."""
+    first = month_bounds(month)[1]
+    if revision == 1 or today is None or today < first:
+        return first, first.replace(day=15)
+    return today.replace(day=1), today.replace(day=15)
+
+
+def _fixed_rate(db, row, today):
+    """Rate of the first finalisation of this representative-month, else today's TCMB USD selling rate."""
+    earlier = db.execute("SELECT fx_rate, fx_date, fx_source FROM sales_success_bonuses WHERE owner_id=? AND month=? "
+                         "AND fx_rate IS NOT NULL ORDER BY revision LIMIT 1", (row["owner_id"], row["month"])).fetchone()
+    if earlier is not None:
+        return Decimal(str(earlier["fx_rate"])), str(earlier["fx_date"]), str(earlier["fx_source"])
+    from . import tcmb_rates
+    try:
+        rate = tcmb_rates.fetch_latest_usd_selling_rate(today, max_age_days=4)
+    except tcmb_rates.RateUnavailable:
+        sales.fail("Güncel TCMB USD döviz satış kuru doğrulanamadı; prim kesinleştirilemez. Daha sonra tekrar deneyin.", 503)
+    return Decimal(rate.value), rate.published_on.isoformat(), f"TCMB {rate.rate_type}"
+
+
 def _settle_if_complete(db, row, today):
+    row = db.execute("SELECT * FROM sales_success_bonuses WHERE id=?", (row["id"],)).fetchone()
     if row["status"] == "approved" and ledger(db, row["owner_id"], row["month"])["outstanding"] <= 0:
         _guard_row(db.execute("UPDATE sales_success_bonuses SET status='paid',paid_on=? WHERE id=? AND status='approved'",
                               (today.isoformat(), row["id"])))
@@ -394,16 +447,21 @@ def _settle_if_complete(db, row, today):
 
 
 def action(db, actor, data, today=None):
-    """Founder: approve or reverse (with reason). Approval is refused while a counted collection is under review."""
+    """Founder: approve (= finalise: TCMB rate fixed, TRY stored) or reverse with a reason."""
+    from .billing_catalog import fixed_try_minor
     sales.admin(actor)
     row, decision, reason = _bonus(db, data), sales.text(data, "decision", 20), sales.text(data, "reason")
     today = today or datetime.now(ISTANBUL).date()
     if decision == "approved" and row["status"] == "pending":
         if review_needed(db, row):
             sales.fail("Prime giren tahsilatlardan biri iade/iptal incelemesinde veya değişti; prim onaylanamaz.")
-        _guard_row(db.execute("UPDATE sales_success_bonuses SET status='approved',approved_by=? WHERE id=? AND status='pending'",
-                              (str(actor.id), row["id"])))
-        _settle_if_complete(db, db.execute("SELECT * FROM sales_success_bonuses WHERE id=?", (row["id"],)).fetchone(), today)
+        rate, rate_date, source = _fixed_rate(db, row, today)
+        minor = fixed_try_minor(dec(row["bonus_usd"]), rate)
+        _guard_row(db.execute("""UPDATE sales_success_bonuses SET status='approved',approved_by=?,approved_at=?,fx_rate=?,fx_date=?,
+                                 fx_source=?,bonus_try_minor=? WHERE id=? AND status='pending'""",
+                              (str(actor.id), int(time.time()), str(rate), rate_date, source, minor, row["id"])))
+        reason = f"{reason}; kur={rate} ({rate_date}, {source}); TL={minor}"
+        _settle_if_complete(db, row, today)
     elif decision == "reversed" and row["status"] in ("pending", "approved", "paid"):
         _guard_row(db.execute("UPDATE sales_success_bonuses SET status='reversed',reversed_reason=?,reversed_at=? WHERE id=? AND status=?",
                               (reason, int(time.time()), row["id"], row["status"])))
@@ -414,58 +472,79 @@ def action(db, actor, data, today=None):
 
 
 def pay(db, actor, data, today=None):
-    """Founder: record a (partial) payment; never more than the outstanding amount of the month."""
+    """Founder: record a (partial) TRY payment in the payment window; never more than the outstanding amount."""
     sales.admin(actor)
     row = _bonus(db, data)
-    value, reference, reason = amount(data, "amount_usd"), sales.text(data, "reference", 120), sales.text(data, "reason")
+    value, reference, reason = try_amount(data, "amount_try"), sales.text(data, "reference", 120), sales.text(data, "reason")
     today = today or datetime.now(ISTANBUL).date()
     if row["status"] != "approved":
-        sales.fail("Yalnız onaylanmış ve ödenmemiş prim için ödeme kaydedilir.")
-    if today < month_bounds(row["month"])[1]:
-        sales.fail("Prim, ait olduğu ay kapanmadan ödenemez.")
+        sales.fail("Yalnız onaylanmış (kesinleşmiş) ve ödenmemiş prim için ödeme kaydedilir.")
+    start, end = payment_window(row["month"], int(row["revision"]), today)
+    if not start <= today <= end:
+        sales.fail("Başarı primi ödemesi, primin ait olduğu ayı takip eden ayın 1–15 günleri arasında kaydedilir.")
     if review_needed(db, row):
         sales.fail("Prime giren tahsilatlardan biri iade/iptal incelemesinde veya değişti; ödeme yapılamaz.")
     if value > ledger(db, row["owner_id"], row["month"])["outstanding"]:
         sales.fail("Ödeme tutarı kalan prim tutarını aşamaz.")
     pid = sales.uid()
     db.execute("INSERT INTO sales_success_bonus_payments VALUES(?,?,?,?,?,?,?,?,?,?,?,?)",
-               (pid, row["owner_id"], row["company_id"], row["month"], row["id"], "payment", str(value), None,
+               (pid, row["owner_id"], row["company_id"], row["month"], row["id"], "payment", value, None,
                 "PAY:" + reference, reason, str(actor.id), int(time.time())))
-    sales.audit(db, actor, "success_bonus_payment", row["id"], f"amount_usd={value}; ref={reference}; {reason}")
-    paid = _settle_if_complete(db, row, today)
-    return {"id": pid, "paid_in_full": paid}
+    sales.audit(db, actor, "success_bonus_payment", row["id"], f"amount_minor={value}; ref={reference}; {reason}")
+    return {"id": pid, "paid_in_full": _settle_if_complete(db, row, today)}
 
 
 def offset(db, actor, data, today=None):
-    """Founder: offset an overpayment of one month against the outstanding bonus of another month (same rep)."""
+    """Founder: offset a TRY overpayment of one month against the outstanding bonus of another month (same rep)."""
     sales.admin(actor)
     owner, reason = sales.text(data, "owner_id", 32), sales.text(data, "reason")
     source, target_month = parse_month(data.get("from_month")), parse_month(data.get("to_month"))
-    value = amount(data, "amount_usd")
+    value = try_amount(data, "amount_try")
     today = today or datetime.now(ISTANBUL).date()
     if source == target_month:
         sales.fail("Mahsup farklı iki ay arasında yapılır.")
     target = active_bonus(db, owner, target_month)
     if target is None or target["status"] != "approved":
-        sales.fail("Mahsup yalnız onaylanmış ve ödenmemiş prime yapılır.")
+        sales.fail("Mahsup yalnız onaylanmış (kesinleşmiş) ve ödenmemiş prime yapılır.")
     if review_needed(db, target):
         sales.fail("Hedef ayın primi iade/iptal incelemesinde; mahsup yapılamaz.")
-    over = -ledger(db, owner, source)["outstanding"]
-    if value > over:
+    if value > -ledger(db, owner, source)["outstanding"]:
         sales.fail("Mahsup tutarı kaynak aydaki fazla ödemeyi aşamaz.")
     if value > ledger(db, owner, target_month)["outstanding"]:
         sales.fail("Mahsup tutarı hedef aydaki kalan primi aşamaz.")
     stamp, ref = int(time.time()), sales.uid()
     db.execute("INSERT INTO sales_success_bonus_payments VALUES(?,?,?,?,?,?,?,?,?,?,?,?)",
-               (sales.uid(), owner, target["company_id"], target_month, target["id"], "offset", str(value), source,
+               (sales.uid(), owner, target["company_id"], target_month, target["id"], "offset", value, source,
                 f"OFFSET-IN:{ref}", reason, str(actor.id), stamp))
     db.execute("INSERT INTO sales_success_bonus_payments VALUES(?,?,?,?,?,?,?,?,?,?,?,?)",
-               (sales.uid(), owner, target["company_id"], source, None, "offset", str(-value), target_month,
+               (sales.uid(), owner, target["company_id"], source, None, "offset", -value, target_month,
                 f"OFFSET-OUT:{ref}", reason, str(actor.id), stamp))
-    sales.audit(db, actor, "success_bonus_offset", target["id"], f"{source}->{target_month}; amount_usd={value}; {reason}")
+    sales.audit(db, actor, "success_bonus_offset", target["id"], f"{source}->{target_month}; amount_minor={value}; {reason}")
     _settle_if_complete(db, target, today)
-    return {"from": source, "to": target_month, "amount_usd": str(value)}
+    return {"from": source, "to": target_month, "amount_minor": value}
+
+
+def project_decision(db, actor, data):
+    """Founder: include a special project sale in the success bonus (with its USD basis) or exclude it. Once."""
+    sales.admin(actor)
+    commission_id, decision, reason = sales.text(data, "commission_id", 32), sales.text(data, "decision", 20), sales.text(data, "reason")
+    row = db.execute("""SELECT m.id, m.status, col.held, o.kind FROM sales_commissions m JOIN sales_collections col ON col.id=m.collection_id
+                        JOIN sales_proposals p ON p.id=col.proposal_id JOIN sales_opportunities o ON o.id=p.opportunity_id
+                        WHERE m.id=?""", (commission_id,)).fetchone()
+    if row is None or row["kind"] != "project":
+        sales.fail("Özel proje hak edişi bulunamadı.", 404)
+    if row["held"] or row["status"] == "reversed":
+        sales.fail("İade/iptal incelemesindeki proje için karar verilemez.")
+    if decision not in ("included", "excluded"):
+        sales.fail("Karar: included veya excluded.", 422)
+    basis = amount(data, "basis_usd") if decision == "included" else None
+    if db.execute("SELECT 1 FROM sales_success_bonus_project_decisions WHERE commission_id=?", (commission_id,)).fetchone():
+        sales.fail("Bu proje için kurucu kararı daha önce kaydedildi.")
+    db.execute("INSERT INTO sales_success_bonus_project_decisions VALUES(?,?,?,?,?,?)",
+               (commission_id, decision, None if basis is None else str(basis), reason, str(actor.id), int(time.time())))
+    sales.audit(db, actor, "success_bonus_project_" + decision, commission_id, f"basis_usd={basis}; {reason}")
+    return {"commission_id": commission_id, "decision": decision}
 
 
 COMMANDS = {"bonus_accrue": accrue, "bonus_action": action, "bonus_pay": pay, "bonus_offset": offset,
-            "bonus_effective": set_effective}
+            "bonus_project": project_decision}
