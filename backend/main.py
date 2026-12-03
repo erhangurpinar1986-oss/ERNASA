@@ -228,6 +228,8 @@ app.include_router(academy_assignments.router)
 app.include_router(academy_video.router)
 app.include_router(academy_results.router)
 import academy_v10  # noqa: E402  V10: bayrak kapalıyken uç noktalar 404 döner
+import academy_v10_lab
+app.include_router(academy_v10_lab.router)  # /v10/lab ve /v10/plan, genel /v10/{kind} yolundan önce
 app.include_router(academy_v10.router)
 
 

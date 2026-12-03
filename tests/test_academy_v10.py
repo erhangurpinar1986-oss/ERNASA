@@ -4,6 +4,7 @@ Bayrak kapalıyken V9 aynen çalışır; bayrak açıkken kişiye özel doğrula
 satış planı, CONTROL işaretleri, bütünleşik rapor/PDF, kurum izolasyonu, KVKK silme ve mevcut adayların korunması."""
 import hashlib
 import json
+import re
 from contextlib import closing
 from datetime import datetime, timedelta, timezone
 from uuid import uuid4
@@ -26,6 +27,9 @@ class FakeAI:
         self.follow_ups = 0
         self.fail_customer = False
         self.fail_transcribe = False
+        self.customer_prompts = []
+        self.finish_early = False
+        self.persuasion_bias = 0
 
     def ai_configured(self):
         return True
@@ -53,9 +57,24 @@ class FakeAI:
         if "Rol yapma" in prompt:
             if self.fail_customer:
                 raise RuntimeError("down")
-            done = "persona_done\": true döndür" in prompt
-            return json.dumps({"reply": "Anladım, peki bunu yazılı olarak nasıl teyit edersiniz?", "persona_done": done},
-                              ensure_ascii=False)
+            self.customer_prompts.append(prompt)
+            level = int(re.search(r"ikna düzeyin: (\d+)/100", prompt).group(1))
+            done = "ŞİMDİ bitir" in prompt or ("doğal olarak sonuçlandıysa" in prompt and self.finish_early)
+            convo = prompt.split("Görüşme şu ana kadar:")[1]
+            last = convo.strip().splitlines()[-1]
+            good = "CONTROL" in last or "pilot" in last
+            level = max(0, min(100, level + (15 if good else -10) + self.persuasion_bias))
+            return json.dumps({"reply": "Anladım, peki bunu yazılı olarak nasıl teyit edersiniz?", "persuasion": level,
+                               "persuasion_reason": "Somut cevap" if good else "Yetkisiz vaat",
+                               "persona_done": done, "outcome": ("offer" if level >= 65 else "reject") if done else None,
+                               "outcome_reason": "Adayın CONTROL'e uygun yazılı teyit önerisi" if done else ""}, ensure_ascii=False)
+        if "Müşteri Kazanma Laboratuvarı" in prompt:
+            return json.dumps({"score": 82, "errors": ["Sentetik hata açıklaması"], "improvements": ["Daha somut sayı kullan"],
+                               "summary": "Sentetik geri bildirim"}, ensure_ascii=False)
+        if "telefonu açan karar verici" in prompt:
+            return json.dumps({"question": "Sentetik dinamik soru: bunu bize nasıl ölçersiniz?"}, ensure_ascii=False)
+        if "satın alma itirazı" in prompt:
+            return json.dumps({"objection": "Sentetik itiraz: bütçemiz bu çeyrekte kapandı."}, ensure_ascii=False)
         raise AssertionError("beklenmeyen istem")
 
     def evaluate_training(self, prompt):
@@ -69,6 +88,8 @@ def v10(academy, monkeypatch):
     monkeypatch.setattr(academy_v10, "_ai", lambda: fake)
     app = academy.app
     if not any(getattr(r, "path", "").startswith("/api/egitim/{token}/v10") for r in app.routes):
+        import academy_v10_lab
+        app.include_router(academy_v10_lab.router)
         app.include_router(academy_v10.router)
     return academy, fake
 
@@ -125,7 +146,7 @@ def test_personal_verification_from_interview_with_equal_structure(v10):
     token, ref = assign(client)
     link_interview(ref)
     page = client.get("/egitim/" + token).text
-    assert "v10Screen" in page and '"v10": true' in page and "Yetkinlik doğrulaması ve AI müşteri" in page
+    assert "v10Screen" in page and '"v10": true' in page and "Satış yeterliliği (V10)" in page
     state = post(client, token, "verification/basla", mode="text").json()
     assert state["status"] == "active" and len(state["turns"]) == 1 and state["progress"] == {"current": 1, "total": 5}
     with closing(database.get_connection()) as db:
@@ -168,44 +189,59 @@ def test_verification_without_interview_uses_equal_standard_questions(v10, monke
 
 
 # --------------------------------------------------------------------------- AI müşteri görüşmesi
-def test_customer_simulation_six_personas_flags_and_resume(v10):
+def test_customer_eight_hidden_personas_dynamic_persuasion_outcomes_and_resume(v10):
     client, fake = v10
     token, ref = assign(client)
     state = post(client, token, "customer/basla", mode="text").json()
-    assert state["turns"][0]["speaker"] == "Mevcut ATS kullanan İK müdürü"
-    assert "Fiyatı yüksek" not in json.dumps(state, ensure_ascii=False)  # sonraki roller önceden gösterilmez
+    assert state["turns"][0]["speaker"] == "Şirket sahibi · Demir Tekstil (sentetik)" and state["progress"]["total"] == 8
+    public = json.dumps(state, ensure_ascii=False)
+    for pid, title, company, profile, start in academy_v10.PERSONAS:
+        assert profile not in public  # karakter ve itirazlar adaya gösterilmez
+    assert "Fiyat odaklı" not in public and "Yapay zekâya güvenmez" not in public
     state = answer(client, token, "customer", "Size bugün %20 indirim yaparım, ilk ay da ücretsiz olur.").json()
+    assert "ikna düzeyin: 40/100" in fake.customer_prompts[-1] and "Gizli profilin" in fake.customer_prompts[-1]
     fake.fail_customer = True
     pending = answer(client, token, "customer", "İndirim yetkim yok; CONTROL onayına sunarım, pilot öneririm.").json()
     assert pending["pending_ai"] and pending["awaiting"] == "ai" and pending["turns"][-1]["role"] == "candidate"
     assert post(client, token, "customer/devam").status_code == 503
     fake.fail_customer = False
-    state = post(client, token, "customer/devam").json()                 # bağlantı/AI kesintisi sonrası devam
-    assert state["turns"][-1]["role"] == "ai" and state["progress"]["current"] == 2
-    seen = {1}
-    for _ in range(30):
+    state = post(client, token, "customer/devam").json()                  # kesinti sonrası devam
+    assert state["turns"][-1]["role"] == "ai"
+    assert "ikna düzeyin: 30/100" in fake.customer_prompts[-1]            # kötü cevap ikna düzeyini düşürdü (40 → 30)
+    seen = {state["progress"]["current"]}
+    for _ in range(60):
         if state["status"] == "completed":
             break
-        state = answer(client, token, "customer", "Yazılı teyit ve CONTROL onayıyla ilerleriz; pilot planı paylaşırım.").json()
+        state = answer(client, token, "customer", "Yazılı teyit ve CONTROL onayıyla ilerleriz; pilot planını paylaşırım.").json()
         seen.add(state["progress"]["current"])
-    assert state["status"] == "completed" and seen == {1, 2, 3, 4, 5, 6}
+    assert state["status"] == "completed" and seen == set(range(1, 9))
     data = report(client, ref).json()["v10"]["customer"]
-    assert data["personas_covered"] == 6 and all(2 <= p["answered"] <= 3 for p in data["personas"])
+    assert data["personas_covered"] == 8 and data["personas_total"] == 8
+    assert all(2 <= p["answered"] <= 4 for p in data["personas"])
+    assert all(p["outcome"] in academy_v10.OUTCOMES and p["outcome_reason"] for p in data["personas"])
+    owner = data["personas"][0]
+    assert owner["persuasion_start"] == 40 and owner["persuasion_end"] != 40 and owner["profile"].startswith("Kararı tek başına")
+    assert sum(data["outcomes"].values()) == 8
     labels = {f["label"] for f in data["flags"]}
     assert {"Yetkisiz indirim vaadi", "Yetkisiz ücretsiz hizmet vaadi"} <= labels
-    assert not any("yetkim yok" in f["quote"] for f in data["flags"])
 
 
-def test_customer_time_cap_closes_meeting(v10):
-    client, _ = v10
+def test_customer_persuasion_change_is_bounded_and_rule_outcome_when_ai_gives_none(v10, monkeypatch):
+    client, fake = v10
     token, ref = assign(client)
     post(client, token, "customer/basla", mode="text")
-    old = (datetime.now(timezone.utc) - timedelta(minutes=academy_v10.MAX_MINUTES + 1)).isoformat()
+    fake.persuasion_bias = 80  # AI aşırı sıçrama önerse de tur başına en fazla +20
+    answer(client, token, "customer", "Yazılı teyit ve CONTROL onayıyla ilerleriz; pilot planını paylaşırım.")
+    answer(client, token, "customer", "Pilot planı ve CONTROL teyidiyle ilerleriz.")
+    assert "ikna düzeyin: 60/100" in fake.customer_prompts[-1]  # 40 → (öneri 135) → sınır 60
+    old = (datetime.now(timezone.utc) - timedelta(minutes=academy_v10.CUSTOMER_MAX_MINUTES + 1)).isoformat()
     with closing(database.get_connection()) as db:
         db.cursor().execute("UPDATE ernasa_training_v10_sessions SET started_at=? WHERE token_hash=?", (old, ref))
         db.commit()
     state = answer(client, token, "customer", "Ürünü ve pilotu anlatıyorum, yazılı teyitle ilerleriz.").json()
     assert state["status"] == "completed" and state["turns"][-1]["type"] == "closing"
+    persona = report(client, ref).json()["v10"]["customer"]["personas"][0]
+    assert persona["outcome_source"] == "rule" and persona["outcome"] == academy_v10.outcome_from(persona["persuasion_end"])
 
 
 def test_voice_answer_is_transcribed_stored_with_consent_and_retention(v10):
@@ -253,61 +289,6 @@ def test_voice_answer_is_transcribed_stored_with_consent_and_retention(v10):
 
 
 # --------------------------------------------------------------------------- bütünleşik rapor, sonuçlandırma, korunma
-def test_integrated_report_finalize_pdf_reopen_and_erasure(v10):
-    client, fake = v10
-    token, ref = assign(client)
-    link_interview(ref)
-    complete_lesson(client, token, "ernasa")
-    durum = client.get(f"/api/egitim/{token}/v9/durum").json()
-    for item in ("Kişiye özel yetkinlik doğrulaması", "AI müşteri görüşmesi", "Ticari hedef ve faaliyet planı"):
-        assert item in durum["missing"]
-    assert durum["v10"] == {"verification": "not_started", "customer": "not_started", "sales_plan": "not_started"}
-    plan = ("İlk 90 gün hedefim 4 Growth ve 1 Enterprise müşterisi. Haftada 12 görüşme, 4 demo, 2 teklif. "
-            "Komisyonu CONTROL kurallarına göre hesaplarım; indirim gerekirse CONTROL onayına sunarım. Size %15 indirim yaparım diyen bir "
-            "temsilci olmayacağım; takip için CRM'de 30/60/90 gün planı tutarım ve her hafta pipeline raporu çıkarırım.")
-    assert event(client, token, "sales_plan", "submitted", plan).status_code == 200
-    post(client, token, "verification/basla", mode="text")
-    answer(client, token, "verification", "Size %10 indirim yaparım ve sistem %100 güvenli.")
-    sources = academy_results.evidence_sources(*academy_results._load(database.get_connection().cursor(), ref)[:4])[0]
-    assert {"D:1", "M:1", "M:2", "H", "F", "K"} <= set(sources)
-    assert academy_results.areas_for(sources)[-len(academy_v10.AREAS_V10):] == academy_v10.AREAS_V10
-    prompt = academy_results.evaluation_prompt(sources)
-    assert "mulakat_tutarliligi" in prompt and "Aksan" in prompt and "kanıtsız suçlama" in prompt
-    result = client.post(f"/api/egitim/{token}/v9/sonuclandir", headers=ORIGIN, json={}).json()
-    assert "AI müşteri görüşmesi" in result["summary"]["missing"]
-    assert post(client, token, "customer/basla", mode="text").status_code == 409  # sonuçlandırılmış eğitim kilitli
-    data = report(client, ref).json()
-    assert data["v10_enabled"] and data["v10"]["verification"]["interview_available"]
-    flags = {f["label"] for f in data["v10"]["verification"]["flags"]}
-    assert {"Yetkisiz indirim vaadi", "Doğrulanmamış mutlak güvenlik/başarı iddiası"} <= flags
-    pdf = client.get(f"/api/egitim/ik/sonuc/{ref}/pdf", headers={"X-Company": "1001"})
-    with pymupdf.open(stream=pdf.content, filetype="pdf") as doc:
-        text = " ".join(page.get_text() for page in doc).replace("\n", " ")
-    for expected in ("Akademi V10", "Kişiye özel yetkinlik doğrulaması", "AI müşteri görüşmesi", "Ticari hedef ve faaliyet planı",
-                     "Yetkisiz indirim vaadi", "inceleme gerektiren"):
-        assert expected in text, expected
-    # Yönetici onayıyla yalnız V10 faaliyetleri için yeniden açma; dersler ve geçmiş korunur
-    with closing(database.get_connection()) as db:
-        c = db.cursor()
-        c.execute("SELECT state_json FROM ernasa_training_v9_progress WHERE token_hash=?", (ref,))
-        before = (c.fetchone() or {"state_json": None})["state_json"]
-    staff = {**ORIGIN, "X-Company": "1001", "X-Role": "hr_staff"}
-    assert client.post(f"/api/egitim/ik/sonuc/{ref}/karar", headers=staff, json={"action": "retrain", "v10_only": True}).status_code == 403
-    reopen = client.post(f"/api/egitim/ik/sonuc/{ref}/karar", headers={**ORIGIN, "X-Company": "1001"},
-                         json={"action": "retrain", "v10_only": True, "days": 7})
-    assert reopen.status_code == 200 and reopen.json()["payload"]["v10_only"]
-    assert "AI müşteri görüşmesi" in reopen.json()["payload"]["activities"]
-    with closing(database.get_connection()) as db:
-        c = db.cursor()
-        c.execute("SELECT state_json FROM ernasa_training_v9_progress WHERE token_hash=?", (ref,))
-        assert (c.fetchone() or {"state_json": None})["state_json"] == before
-    assert post(client, token, "customer/basla", mode="text").status_code == 200
-    assert report(client, ref, 2002).status_code == 404
-    erased = client.post(f"/api/egitim/ik/sonuc/{ref}/verileri-sil", headers={**ORIGIN, "X-Company": "1001"}, json={"confirm": "SİL"})
-    rows = erased.json()["rows"]
-    assert rows["ernasa_training_v10_turns"] >= 3 and rows["ernasa_training_v10_sessions"] == 2
-
-
 def test_enabling_v10_does_not_touch_existing_progress_or_finalized_trainings(academy, monkeypatch):
     client = academy
     client.app.include_router(academy_v10.router)

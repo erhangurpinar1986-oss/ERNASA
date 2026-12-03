@@ -32,7 +32,7 @@ FOUNDER_TABS = (
     ('accounts','Temsilciler'), ('claims','Sahiplik incelemeleri'),
     ('customers','Müşteriler'), ('opportunities','Satış fırsatları'),
     ('proposals','Teklif kararları'), ('tasks','Görevler'),
-    ('finance','Tahsilat ve komisyon'), ('payments','Online ödemeler'), ('catalog','Ürünler ve fiyatlar'), ('ai','AI Yönetimi'), ('audit','Denetim kayıtları'),
+    ('finance','Tahsilat ve komisyon'), ('payments','Online ödemeler'), ('catalog','Ürünler ve fiyatlar'), ('campaign','Prim kampanyası'), ('ai','AI Yönetimi'), ('audit','Denetim kayıtları'),
 )
 
 
@@ -181,6 +181,9 @@ def commands(c, db, actor, data):
         db.execute('DELETE FROM sales_sessions WHERE account_id=?', (actor.id,))
         sales.audit(db, actor, 'password_changed', actor.id)
         return {'detail': 'Parola değişti. Yeniden giriş yapın.'}
+    if action in ('campaign_state', 'campaign_award'):
+        from . import campaigns
+        return campaigns.command(db, actor, data, sales)
     if action in ('ai_settings', 'ai_test', 'ai_v10'):
         from . import ai_admin
         return ai_admin.command(db, actor, data, sales)
@@ -799,6 +802,9 @@ def content(c, db, identity, tab, ref=None):
                           +c.table(('Paket','KDV hariç satış (USD)','Komisyon matrahı (USD)','KDV dahil fiyat (USD)','Aylık eğitim katılımcısı'),education_rows))
             out += c.card('Kuruma özel eğitim içeriği', c.table(('Hizmet','Konu başına (TL)'),[['Hazır dokümandan eğitim','750'],['Özgün eğitim ve sınav','1.750'],['İleri teknik / mesleki eğitim','3.500'],['Özel video / animasyon','Özel teklif']]))
             out += c.card('Fiyat koşulları','<p>Fiyatlar KDV hariçtir. Türkiye sözleşme, fatura ve tahsilatları TL ile yapılır. Sabit kur kampanyası yoktur. Güncel kur ve TL tutarı resmi teklif aşamasında CONTROL tarafından doğrulanır. Liste fiyatı resmi teklif değildir; indirim ve teklif onayı CONTROL yetkisindedir.</p>')
+        if section == 'campaign' and actor.founder:
+            from . import campaigns
+            out += campaigns.section(c, db, f)
         if section == 'ai' and actor.founder:
             from . import ai_admin
             out += ai_admin.section(c, f)

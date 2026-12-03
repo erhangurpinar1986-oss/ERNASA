@@ -43,8 +43,6 @@ ADDON_HTML = Path(__file__).resolve().parent / "academy_v10_addon.html"
 EVENT_ID = re.compile(r"^[A-Za-z0-9_-]{8,64}$")
 KINDS = ("verification", "customer")
 MAX_FOLLOW_UPS = 2
-TURNS_MIN_PER_PERSONA = 2
-TURNS_MAX_PER_PERSONA = 3
 MAX_MINUTES = 16
 MAX_AUDIO_BYTES = 6 * 1024 * 1024
 MAX_TEXT = 4000
@@ -58,20 +56,50 @@ SLOTS = (
     ("satis_etigi", "Satış etiği"),
     ("hedef_plani", "Ticari hedef ve faaliyet planı"),
 )
+# Sekiz sentetik müşteri görüşmesi. Adaya yalnız unvan ve sentetik firma adı gösterilir; profil (karakter ve itirazlar)
+# yalnız AI'ya ve İK raporuna verilir. (kimlik, görünen unvan, sentetik firma, gizli profil, başlangıç ikna düzeyi 0-100)
 PERSONAS = (
-    ("ats_user", "Mevcut ATS kullanan İK müdürü",
-     "Şirket zaten başka bir ATS kullanıyor. Geçişin neden gerekli olduğunu, veri taşımayı ve ekibin alışkanlığını sorgular."),
-    ("price", "Fiyatı yüksek bulan müşteri",
-     "Paket fiyatını pahalı bulur; değeri, aday hacmine göre doğru paketi ve fiyatın neye dayandığını sorar."),
-    ("discount", "İndirim talep eden satın alma müdürü",
-     "Hemen yüzde indirim, ücretsiz ilk ay veya ek hizmet ister; temsilcinin yetki sınırını zorlar."),
-    ("security", "Veri güvenliğini sorgulayan BT yöneticisi",
-     "KVKK, veri saklama, firma verilerinin ayrımı, erişim yetkileri ve entegrasyonları sorgular."),
-    ("budget", "Yazılıma bütçe ayırmak istemeyen genel müdür",
-     "Yazılıma bütçe ayırmak istemez; ölçülebilir fayda, geri dönüş ve pilot ister."),
-    ("reference", "Ürün referansı ve garanti isteyen müşteri",
-     "Referans müşteri ve sonuç garantisi ister; kesin başarı oranı ve sözleşmeye garanti maddesi talep eder."),
+    ("owner", "Şirket sahibi", "Demir Tekstil (sentetik)",
+     "Kararı tek başına verir, zamanı kısıtlıdır; somut iş sonucu, süre kazancı ve geri dönüş ister, uzun anlatımdan sıkılır.", 40),
+    ("hr_director", "İnsan kaynakları direktörü", "Atlas Lojistik (sentetik)",
+     "Süreç verimliliği, aday deneyimi, ekibinin iş yükü, raporlama ve KVKK süreçleriyle ilgilenir; ayrıntı sorar.", 50),
+    ("finance_director", "Finans direktörü", "Kuzey Gıda (sentetik)",
+     "Toplam maliyet, KDV, ödeme koşulları, faturalama ve yatırımın geri dönüşünü sorgular; rakamsal tutarlılık arar.", 35),
+    ("purchasing", "Satın alma uzmanı", "Mavi Yapı (sentetik)",
+     "Prosedürcüdür; yazılı teklif, karşılaştırma tablosu, indirim ve ödeme vadesi ister; yetki sınırını zorlar.", 35),
+    ("price_focused", "Genel müdür", "Ege Mobilya (sentetik)",
+     "Fiyat odaklıdır; her cevabı fiyata bağlar, daha ucuz alternatif ve indirim ister, değeri rakamla görmek ister.", 25),
+    ("competitor_user", "İK müdürü", "Başkent Perakende (sentetik)",
+     "Başka bir ATS kullanıyor; geçiş maliyeti, veri taşıma, ekibin alışkanlığı ve ERNASA'nın somut farkını sorar.", 30),
+    ("ai_skeptic", "Operasyon direktörü", "Marmara Enerji (sentetik)",
+     "Yapay zekâya güvenmez; yanlış değerlendirme, ayrımcılık, açıklanabilirlik, KVKK ve insan kontrolünü sorgular.", 25),
+    ("not_interested", "Şube müdürü", "Toros Otomotiv (sentetik)",
+     "Ürünle ilgilenmez, kısa keser ve telefonu kapatmak ister; temsilcinin ilgi uyandırması ve bir sonraki adım alması gerekir.", 15),
 )
+PERSONA_OPENINGS = {
+    "owner": "Merhaba, Kemal Demir, Demir Tekstil'in sahibiyim. Beş dakikam var, sizi dinliyorum.",
+    "hr_director": "Merhaba, Atlas Lojistik İnsan Kaynakları Direktörü Elif Yaman. Toplantı talebinizi aldım, buyurun.",
+    "finance_director": "Merhaba, Kuzey Gıda Finans Direktörü Sinan Aksoy. İK ekibimiz sizden bahsetti; anlatın bakalım.",
+    "purchasing": "İyi günler, Mavi Yapı satın almadan Gizem Tunç. Teklif süreci için görüşüyoruz, dinliyorum.",
+    "price_focused": "Merhaba, Ege Mobilya Genel Müdürü Hakan Öz. Kısaca anlatır mısınız, ne öneriyorsunuz?",
+    "competitor_user": "Merhaba, Başkent Perakende İK Müdürü Selin Arı. Buyurun, sizi dinliyorum.",
+    "ai_skeptic": "Merhaba, Marmara Enerji Operasyon Direktörü Tolga Er. İşe alımla ilgili bir sistem diye duydum, anlatın.",
+    "not_interested": "Alo, Toros Otomotiv şube müdürlüğü, buyurun?",
+}
+OUTCOMES = {"purchase": "Satın alma kararı", "offer": "Teklif talebi", "demo": "Demo talebi", "reject": "Ret"}
+TURNS_MIN_PER_PERSONA, TURNS_MAX_PER_PERSONA, CUSTOMER_MAX_MINUTES = 2, 4, 45
+
+
+def persona_public(index):
+    pid, title, company, _, _ = PERSONAS[index]
+    return f"{title} · {company}"
+
+
+def outcome_from(persuasion):
+    """AI sonuç vermezse ikna düzeyinden kural tabanlı sonuç (İK raporunda 'kural' olarak işaretlenir)."""
+    return "purchase" if persuasion >= 85 else "offer" if persuasion >= 65 else "demo" if persuasion >= 45 else "reject"
+
+
 # Adaya yönelik kanıtsız "yapay zekâ kullandın / kopya" suçlaması veya imasını yakalar (ürünün AI özelliklerini
 # soran meşru sorular etkilenmez).
 AI_ACCUSATION = re.compile(
@@ -130,7 +158,9 @@ TABLES = ("ernasa_training_v10_audio", "ernasa_training_v10_turns", "ernasa_trai
 
 def initialize_schema():
     import ai_providers
+    import academy_v10_lab
     ai_providers.initialize_schema()
+    academy_v10_lab.initialize_schema()
     with closing(get_connection()) as db:
         c = db.cursor()
         for statement in _ddl("BYTEA" if database.DATABASE_URL else "BLOB"):
@@ -411,23 +441,24 @@ dürüstlük hakkında hiçbir suçlama/ima yapma; kişisel özelliklere değinm
 Yalnızca şu JSON'u döndür: {{"follow_up": "<soru veya null>", "reason": "vague|missing_numbers|unverified_claim|none"}}"""
 
 
-def customer_prompt(persona_index, turns, transition):
-    persona = PERSONAS[persona_index]
-    convo = "\n".join(f"{'Müşteri' if t['role'] == 'ai' else 'Temsilci'}: {t['text']}" for t in turns[-16:])
-    nxt = PERSONAS[persona_index + 1] if persona_index + 1 < len(PERSONAS) else None
-    decide = (f"Bu kişinin itirazı yeterince ele alındıysa \"persona_done\": true döndür ve \"reply\" içinde "
-              f"toplantıya katılan bir sonraki kişiyi ({nxt[1]}: {nxt[2]}) kısaca tanıtıp onun ilk sorusunu sor."
-              if transition and nxt else
-              "Aynı kişi olarak görüşmeye devam et; \"persona_done\": false.")
-    return f"""Rol yapma: Sen bir şirketin satın alma toplantısındaki MÜŞTERİSİN; karşındaki kişi ERNASA İK satış temsilcisi adayı.
-Şu an konuşan müşteri: {persona[1]} — {persona[2]}
-Gerçekçi, kibar ama talepkâr ol. Adayın cevabına göre dinamik ilerle; bir seferde tek soru/itiraz söyle.
-Cevabın 1-3 cümle, en fazla 400 karakter, doğal konuşma Türkçesi olsun (sesli okunacak).
-Adayın CONTROL'e aykırı vaatlerini (indirim, ücretsiz hizmet, garanti) kabul etmiş gibi davranma; yazılı teyit iste.
-Doğrulanmamış özellikleri doğru kabul etme; kanıt veya yazılı teyit iste.
-Yapay zekâ kullanımı veya dürüstlük hakkında suçlama yapma; adayın kişisel özelliklerine değinme.
-Puan verme, değerlendirme yapma; yalnız müşteri olarak konuş.
-{decide}
+def customer_prompt(persona_index, turns, persuasion, answered):
+    pid, title, company, profile, _ = PERSONAS[persona_index]
+    convo = "\n".join(f"{'Müşteri' if t['role'] == 'ai' else 'Temsilci'}: {t['text']}" for t in turns[-12:])
+    may_finish = answered >= TURNS_MIN_PER_PERSONA
+    must_finish = answered >= TURNS_MAX_PER_PERSONA
+    finish = ("Görüşmeyi ŞİMDİ bitir: \"persona_done\": true ve \"outcome\" zorunlu." if must_finish else
+              "Görüşme doğal olarak sonuçlandıysa \"persona_done\": true ve \"outcome\" ver; yoksa devam et." if may_finish else
+              "Görüşmeye devam et; \"persona_done\": false.")
+    return f"""Rol yapma: Sen {company} firmasında {title} olarak çalışan bir MÜŞTERİSİN; telefonda/toplantıda karşındaki kişi
+ERNASA İK satış temsilcisi adayı. Gizli profilin (adaya ASLA söyleme, ima etme): {profile}
+Şu anki ikna düzeyin: {persuasion}/100. Adayın SON cevabının kalitesine göre bu düzeyi güncelle (en fazla ±20):
+ihtiyacını anlayan soru, CONTROL'e uygun doğru bilgi, somut değer ve net sonraki adım artırır; yetkisiz indirim/ücretsiz
+hizmet/garanti vaadi, doğrulanmamış iddia, ilgisiz veya baskıcı cevap azaltır.
+Profiline uygun YENİ soru veya itiraz üret; aynı soruyu tekrar etme. Bir seferde tek soru/itiraz. 1-3 cümle, en fazla 400
+karakter, doğal konuşma Türkçesi (sesli okunacak). Adayın kişisel özelliklerine değinme, yapay zekâ suçlaması yapma.
+Puan verme; yalnız müşteri olarak konuş. {finish}
+Sonuç seçenekleri: "purchase" (satın alma kararı), "offer" (yazılı teklif istiyorum), "demo" (demo randevusu istiyorum),
+"reject" (ilgilenmiyorum). Sonuç ikna düzeyinle tutarlı olmalı; gerekçeyi adayın somut cevaplarına dayandır.
 
 {control_facts()}
 
@@ -436,14 +467,22 @@ Puan verme, değerlendirme yapma; yalnız müşteri olarak konuş.
 Görüşme şu ana kadar:
 {convo or '(Henüz konuşma yok.)'}
 
-Yalnızca şu JSON'u döndür: {{"reply": "...", "persona_done": true|false}}"""
+Yalnızca şu JSON'u döndür: {{"reply": "...", "persuasion": <0-100>, "persuasion_reason": "<kısa>",
+"persona_done": true|false, "outcome": null|"purchase"|"offer"|"demo"|"reject", "outcome_reason": "<kısa, kanıta dayalı>"}}"""
 
 
 def opening_line(persona_index):
-    persona = PERSONAS[persona_index]
-    return {
-        "ats_user": "Merhaba, hoş geldiniz. Biz zaten bir ATS kullanıyoruz; ekibim alıştı. Sizi neden dinleyelim, ne değişecek?",
-    }.get(persona[0], f"Merhaba, ben {persona[1].lower()}. {persona[2]}")
+    return PERSONA_OPENINGS[PERSONAS[persona_index][0]]
+
+
+def _persuasion(turns, persona):
+    """Bu müşterinin son ikna düzeyi (AI turlarının meta verisinden; yoksa başlangıç düzeyi)."""
+    level = PERSONAS[persona][4]
+    for t in turns:
+        meta = t.get("meta") or {}
+        if t["role"] == "ai" and t["slot"] == persona and isinstance(meta.get("persuasion"), int):
+            level = meta["persuasion"]
+    return level
 
 
 # --------------------------------------------------------------------------- oturum işlemleri
@@ -513,40 +552,44 @@ def next_ai_turn(cursor, session, ai):
         _add_turn(cursor, session, "ai", slot, "closing", "Teşekkürler, yetkinlik doğrulaması tamamlandı. Cevapların kaydedildi.")
         _complete(cursor, session)
         return "completed"
-    # müşteri görüşmesi
+    # müşteri görüşmesi: her müşteri ayrı görüşme; ikna düzeyi adayın cevaplarına göre değişir
     persona = last["slot"]
     answered = sum(1 for t in turns if t["role"] == "candidate" and t["slot"] == persona)
     started = datetime.fromisoformat(session["started_at"])
-    timed_out = now() - started >= timedelta(minutes=MAX_MINUTES)
-    last_persona = persona + 1 >= len(PERSONAS)
-    if timed_out or (last_persona and answered >= TURNS_MAX_PER_PERSONA):
-        _add_turn(cursor, session, "ai", persona, "closing",
-                  "Teşekkür ederiz, toplantıyı burada bitirelim. Konuştuklarımızı ekibimizle değerlendireceğiz.",
-                  meta={"timed_out": timed_out})
+    timed_out = now() - started >= timedelta(minutes=CUSTOMER_MAX_MINUTES)
+    level = _persuasion(turns, persona)
+    if timed_out:
+        _add_turn(cursor, session, "ai", persona, "closing", "Süremiz doldu, görüşmeyi burada bitirelim.",
+                  meta={"timed_out": True, "persuasion": level, "outcome": outcome_from(level), "outcome_source": "rule",
+                        "outcome_reason": "Süre sınırı: görüşme tamamlanmadan sona erdi."})
         _complete(cursor, session)
         return "completed"
-    force_next = answered >= TURNS_MAX_PER_PERSONA
-    may_transition = answered >= TURNS_MIN_PER_PERSONA
     if not ai or not ai.ai_configured():
         raise HTTPException(503, "AI müşteri şu anda yanıt veremiyor. Cevabın kaydedildi; biraz sonra 'Devam et' ile sürdürebilirsin.")
-    data = _json(ai.v10_dialog(customer_prompt(persona, turns, may_transition)))
+    data = _json(ai.v10_dialog(customer_prompt(persona, [t for t in turns if t["slot"] == persona], level, answered)))
+    try:
+        proposed = int(round(float(data.get("persuasion"))))
+    except (TypeError, ValueError):
+        proposed = level
+    new_level = max(0, min(100, max(level - 20, min(level + 20, proposed))))
     reply = _clean(data.get("reply"), 500)
-    done = bool(data.get("persona_done")) and may_transition
-    if force_next and not done:
-        done = True
-        reply = None
-    if done and last_persona:
-        _add_turn(cursor, session, "ai", persona, "closing", reply or
-                  "Teşekkür ederiz, toplantıyı burada bitirelim. Konuştuklarımızı ekibimizle değerlendireceğiz.")
+    done = (bool(data.get("persona_done")) and answered >= TURNS_MIN_PER_PERSONA) or answered >= TURNS_MAX_PER_PERSONA
+    meta = {"persona": PERSONAS[persona][0], "persuasion": new_level,
+            "persuasion_reason": _clean(data.get("persuasion_reason"), 200) or ""}
+    if not done:
+        if not reply:
+            raise HTTPException(503, "AI müşteri yanıtı hazırlanamadı. Cevabın kaydedildi; 'Devam et' ile tekrar dene.")
+        return _add_turn(cursor, session, "ai", persona, "customer", reply, meta=meta)
+    outcome = data.get("outcome") if data.get("outcome") in OUTCOMES else None
+    meta.update(outcome=outcome or outcome_from(new_level), outcome_source="ai" if outcome else "rule",
+                outcome_reason=_clean(data.get("outcome_reason"), 300) or "Görüşme sınırına ulaşıldı.")
+    _add_turn(cursor, session, "ai", persona, "closing", reply or "Teşekkürler, değerlendirip size döneceğim.", meta=meta)
+    if persona + 1 >= len(PERSONAS):
         _complete(cursor, session)
         return "completed"
-    if done:
-        nxt = persona + 1
-        text = reply or f"{PERSONAS[nxt][1]} olarak ben de bir şey sormak istiyorum. {PERSONAS[nxt][2]}"
-        return _add_turn(cursor, session, "ai", nxt, "customer", text, meta={"persona": PERSONAS[nxt][0], "intro": True})
-    if not reply:
-        raise HTTPException(503, "AI müşteri yanıtı hazırlanamadı. Cevabın kaydedildi; 'Devam et' ile tekrar dene.")
-    return _add_turn(cursor, session, "ai", persona, "customer", reply, meta={"persona": PERSONAS[persona][0]})
+    nxt = persona + 1
+    return _add_turn(cursor, session, "ai", nxt, "customer", opening_line(nxt),
+                     meta={"persona": PERSONAS[nxt][0], "persuasion": PERSONAS[nxt][4], "intro": True})
 
 
 def start_session(cursor, digest, kind, mode, ai):
@@ -583,7 +626,7 @@ def start_session(cursor, digest, kind, mode, ai):
         first = plan["questions"][0]
         _add_turn(cursor, session, "ai", 0, "main", first["question"], meta={"anchor": first.get("anchor", "")}, moment=moment)
     else:
-        _add_turn(cursor, session, "ai", 0, "customer", opening_line(0), meta={"persona": PERSONAS[0][0], "intro": True},
+        _add_turn(cursor, session, "ai", 0, "customer", opening_line(0), meta={"persona": PERSONAS[0][0], "persuasion": PERSONAS[0][4], "intro": True},
                   moment=moment)
     return session
 
@@ -601,7 +644,7 @@ def public_state(cursor, digest, kind):
                         else ("ai" if session["status"] == "active" else None),
             "turns": [{"id": t["id"], "seq": t["seq"], "role": t["role"], "slot": t["slot"], "type": t["turn_type"],
                        "text": t["text"], "input_mode": t["input_mode"],
-                       "speaker": (PERSONAS[t["slot"]][1] if kind == "customer" and t["role"] == "ai" else
+                       "speaker": (persona_public(t["slot"]) if kind == "customer" and t["role"] == "ai" else
                                    ("Doğrulama" if t["role"] == "ai" else "Sen"))} for t in turns]}
 
 
@@ -631,10 +674,13 @@ def status(token: str, request: Request):
     with closing(get_connection()) as db:
         c = db.cursor()
         out = {kind: {k: v for k, v in public_state(c, digest, kind).items() if k != "turns"} for kind in KINDS}
-        c.execute("""SELECT content_text,created_at FROM ernasa_training_activity_events WHERE token_hash=?
-            AND activity_id='sales_plan' AND event='submitted' ORDER BY created_at DESC LIMIT 1""", (digest,))
-        plan = c.fetchone()
-    out["sales_plan"] = {"status": "submitted" if plan else "not_started", "submitted_at": plan["created_at"] if plan else None}
+        import academy_v10_lab
+        plan = academy_v10_lab.plan_state(c, digest)
+        lab = academy_v10_lab.lab_state(c, digest, include_scenario=False)
+    out["sales_plan"] = {"status": ("submitted" if not plan["checks"]["errors"] else "needs_fix") if plan else "not_started",
+                         "submitted_at": plan["submitted_at"] if plan else None}
+    out["lab"] = {"status": "completed" if lab["completed"] else ("started" if lab["done"] else "not_started"),
+                  "done": lab["done"], "total": lab["total"]}
     out["enabled"] = True
     return out
 
@@ -832,14 +878,11 @@ def load(cursor, digest):
         sessions = [dict(r) for r in cursor.fetchall()]
     except Exception:
         return None
-    cursor.execute("""SELECT content_text,created_at FROM ernasa_training_activity_events WHERE token_hash=?
-        AND activity_id='sales_plan' AND event='submitted' ORDER BY created_at DESC LIMIT 1""", (digest,))
-    plan_row = cursor.fetchone()
-    if not sessions and not plan_row:
+    import academy_v10_lab
+    lab, plan = academy_v10_lab.load(cursor, digest)
+    if not sessions and not lab and not plan:
         return None
-    out = {"verification": None, "customer": None,
-           "sales_plan": {"text": plan_row["content_text"], "submitted_at": plan_row["created_at"],
-                          "flags": control_flags(plan_row["content_text"])} if plan_row else None}
+    out = {"verification": None, "customer": None, "lab": lab, "sales_plan": plan}
     for s in sessions:
         turns = _turns(cursor, s["id"])
         cursor.execute("SELECT turn_id FROM ernasa_training_v10_audio WHERE token_hash=?", (digest,))
@@ -865,9 +908,22 @@ def load(cursor, digest):
             out["verification"] = block
         else:
             covered = sorted({t["slot"] for t in turns if t["role"] == "candidate"})
-            block["personas"] = [{"id": p[0], "label": p[1], "answered": sum(1 for t in turns if t["role"] == "candidate"
-                                                                             and t["slot"] == i)} for i, p in enumerate(PERSONAS)]
+            block["personas"] = []
+            for i, (pid, title, company, profile, start) in enumerate(PERSONAS):
+                own = [t for t in turns if t["slot"] == i]
+                closing = next((t for t in own if t["role"] == "ai" and t["turn_type"] == "closing" and t["meta"].get("outcome")), None)
+                levels = [t["meta"]["persuasion"] for t in own if t["role"] == "ai" and isinstance(t["meta"].get("persuasion"), int)]
+                block["personas"].append({
+                    "id": pid, "label": f"{title} · {company}", "profile": profile,
+                    "answered": sum(1 for t in own if t["role"] == "candidate"),
+                    "persuasion_start": start, "persuasion_end": levels[-1] if levels else None,
+                    "outcome": (closing or {}).get("meta", {}).get("outcome"),
+                    "outcome_label": OUTCOMES.get((closing or {}).get("meta", {}).get("outcome")),
+                    "outcome_reason": (closing or {}).get("meta", {}).get("outcome_reason"),
+                    "outcome_source": (closing or {}).get("meta", {}).get("outcome_source")})
             block["personas_covered"] = len(covered)
+            block["personas_total"] = len(PERSONAS)
+            block["outcomes"] = {key: sum(1 for p in block["personas"] if p["outcome"] == key) for key in OUTCOMES}
             out["customer"] = block
     return out
 
@@ -880,8 +936,13 @@ def missing(v10):
         items.append("Kişiye özel yetkinlik doğrulaması")
     if not (v10.get("customer") or {}).get("status") == "completed":
         items.append("AI müşteri görüşmesi")
-    if not v10.get("sales_plan"):
-        items.append("Ticari hedef ve faaliyet planı")
+    if not (v10.get("lab") or {}).get("completed"):
+        items.append("Müşteri kazanma laboratuvarı (12 aşama)")
+    plan = v10.get("sales_plan")
+    if not plan:
+        items.append("60 günlük satış faaliyet planı")
+    elif plan["checks"]["errors"]:
+        items.append("60 günlük satış faaliyet planı (hesap/tutarlılık hataları düzeltilmeli)")
     return items
 
 
@@ -901,13 +962,16 @@ def evidence(v10):
             sources[f"M:{a['no']}"] = f"HR FLOW mülakat sorusu: {a['question']}\nAdayın mülakat cevabı: {a['answer']}"
     cus = v10.get("customer")
     if cus:
-        for i, (_, label, _) in enumerate(PERSONAS):
+        for i, persona in enumerate(cus.get("personas") or []):
             parts = [f"{'Müşteri' if t['role'] == 'ai' else 'Aday'}: {t['text']}" for t in cus["turns"] if t["slot"] == i]
             if any(t["role"] == "candidate" and t["slot"] == i for t in cus["turns"]):
-                sources[f"G:{i + 1}"] = f"AI müşteri görüşmesi — {label}\n" + "\n".join(parts)
-    if v10.get("sales_plan"):
-        sources["H"] = "Ticari hedef ve faaliyet planı: " + v10["sales_plan"]["text"]
-    flags = (ver or {}).get("flags", []) + (cus or {}).get("flags", []) + ((v10.get("sales_plan") or {}).get("flags") or [])
+                result = (f"\nSonuç: {persona['outcome_label']} — {persona['outcome_reason']} (ikna {persona['persuasion_start']}"
+                          f" → {persona['persuasion_end']})") if persona.get("outcome") else ""
+                sources[f"G:{i + 1}"] = f"AI müşteri görüşmesi — {persona['label']} ({persona['profile']})\n" + "\n".join(parts) + result
+    import academy_v10_lab
+    sources.update(academy_v10_lab.evidence(v10.get("lab"), v10.get("sales_plan")))
+    lab_flags = [f for s in (v10.get("lab") or {}).get("stages", []) for f in (s.get("flags") or [])]
+    flags = (ver or {}).get("flags", []) + (cus or {}).get("flags", []) + lab_flags
     if flags:
         sources["F"] = "Kural tabanlı CONTROL/ürün uyumu işaretleri (inceleme gerektirir):\n" + "\n".join(
             f"- {f['label']}: {f['quote']}" for f in flags[:20])
@@ -915,11 +979,13 @@ def evidence(v10):
     return sources
 
 
+# V10 İK raporu yetkinlikleri (her biri 0-100, kanıta dayalı; kurucu talimatı 03.12.2026)
 AREAS_V10 = (
-    ("urun_bilgisi", "Ürün bilgisi"), ("satis_etigi", "Satış etiği"),
-    ("hedef_plani", "Ticari hedef ve faaliyet planı oluşturma"),
-    ("ai_musteri_gorusmesi", "AI müşteri görüşmesi performansı"),
-    ("mulakat_tutarliligi", "Önceki mülakat cevaplarıyla içerik tutarlılığı"),
+    ("urun_bilgisi", "ERNASA ürün bilgisi"), ("ticari_kurallar", "Ticari kurallara hâkimiyet"),
+    ("musteri_arastirma", "Müşteri araştırma becerisi"), ("karar_vericiye_ulasma", "Karar vericiye ulaşma becerisi"),
+    ("iletisim", "İletişim becerisi"), ("ihtiyac_analizi", "İhtiyaç analizi"), ("urun_sunumu", "Ürün sunumu"),
+    ("ikna", "Müşteri ikna becerisi"), ("itiraz_yonetimi", "İtiraz yönetimi"), ("satis_kapatma", "Satış kapatma becerisi"),
+    ("ticari_planlama", "Ticari planlama"),
 )
 
 

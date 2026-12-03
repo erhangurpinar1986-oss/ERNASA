@@ -25,6 +25,13 @@ SECOND_PRODUCT_LATER = 5    # ikinci ürünün sonraki uygun dönemleri
 RESUBSCRIPTION = 5          # iptal sonrası yeniden abonelik (mevcut CONTROL kuralı; süre fark etmez)
 EXISTING_CUSTOMER = 0       # temsilcinin kazandırmadığı (mevcut) müşteri
 EXCLUDED_MODULES = ("WhatsApp API modülleri",)
+
+# Prim kampanyası (kurucu talimatı 03.12.2026). Tanım burada; ETKİNLEŞTİRME yalnız CONTROL'de kurucu onayıyla
+# (control/campaigns.py). Satış tutarı KDV hariç USD satış fiyatıdır (doğrulanmış tahsilatlar); KDV dahil değildir.
+CAMPAIGN_ID = "ilk-60-gun-5000"
+CAMPAIGN_WINDOW_DAYS = 60
+CAMPAIGN_THRESHOLD_USD = Decimal("5000")
+CAMPAIGN_BONUS_USD = Decimal("500")
 EXAMPLE_FX = Decimal("50.77")   # eğitim örneklerindeki temsilî TCMB satış kuru (kesin hak ediş değildir)
 
 
@@ -159,6 +166,29 @@ def calculation_examples(fx=EXAMPLE_FX):
         value = commission_usd(basis, rate)
         out.append((label, f"{usd(basis)} × {pct(rate)} = {usd(value)}", f"{tr_money(fx)} TL", try_text(fixed_try_minor(value, fx))))
     return out
+
+
+def campaign_text():
+    return (f"Prim kampanyası (CONTROL'de kurucu onayıyla etkinleştirildiğinde geçerlidir): temsilcinin ilk "
+            f"{CAMPAIGN_WINDOW_DAYS} gününde KDV hariç toplam {usd(CAMPAIGN_THRESHOLD_USD)} satış → mevcut komisyonlarına ek "
+            f"{usd(CAMPAIGN_BONUS_USD)} prim.")
+
+
+def plan_expectation(sales):
+    """60 günlük plan için CONTROL hesabı. sales: [(ürün, paket, adet, 'first'|'second')].
+    Gelir = KDV hariç ilk aylık satış fiyatı; komisyon = ilk ürün ilk dönem ACQUISITION_FIRST, ikinci ürün
+    SECOND_PRODUCT_FIRST (her ikisi de komisyon matrahı üzerinden). Döner: (gelir USD, komisyon USD, satır ayrıntısı)."""
+    revenue, commission, rows = Decimal("0"), Decimal("0"), []
+    for product, name, count, mode in sales:
+        p = plan(name, product)
+        rate = SECOND_PRODUCT_FIRST if mode == "second" else ACQUISITION_FIRST
+        line_rev = p.monthly_usd * count
+        line_com = commission_usd(p.commission_usd, rate) * count
+        revenue += line_rev
+        commission += line_com
+        rows.append({"product": product, "plan": name, "count": count, "mode": mode, "price_usd": str(p.monthly_usd),
+                     "basis_usd": str(p.commission_usd), "rate": rate, "revenue_usd": str(line_rev), "commission_usd": str(line_com)})
+    return revenue, commission, rows
 
 
 def catalog_bases_text():

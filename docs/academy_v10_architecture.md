@@ -108,3 +108,14 @@ tablolar yalnız eklemelidir (`ernasa_training_v10_*`, `ernasa_ai_settings`, `er
 
 `python scripts/build_academy_v10_demo.py çıktı.html` — gerçek V9 sayfası + gerçek V10 eklentisi; sunucu yanıtları
 tarayıcıda örnek senaryoyla taklit edilir (AI yok, veri gönderilmez). Yalnız tanıtım/arayüz incelemesi içindir.
+
+## 9. Nihai V10 kapsamı (03.12.2026 talimatı)
+
+| Özellik | Uygulama | Doğrulama |
+|---|---|---|
+| Müşteri kazanma laboratuvarı | `academy_v10_lab.py`: 12 sıralı aşama, sentetik pazar (4 firma, kurgusal LinkedIn benzeri profiller). Her aşama: CONTROL'e dayalı kural kontrolleri (paket limitleri, fiyat/KDV, yetkisiz vaat) + AI geri bildirimi (hatalar, geliştirilecek yönler). CONTROL ihlali varken AI puanı kural puanını en fazla 15 aşar. AI yoksa "yalnız kural" olarak açıkça işaretlenir. Aşama başına en fazla 3 deneme; bütün denemeler ve ihlaller raporda | Sahte AI + kural testleri, tarayıcı |
+| AI müşteri | 8 gizli profilli sentetik müşteri (ayrı görüşmeler); adaya yalnız unvan + sentetik firma; ikna düzeyi (0–100, tur başına en fazla ±20) adayın cevabına göre değişir; sonuç: satın alma / teklif / demo / ret + gerekçe (AI vermezse kural, işaretli) | Sahte AI testleri |
+| 60 günlük plan | Yapılandırılmış hedefler; huni tutarlılığı, paket toplamı, CONTROL fiyatıyla gelir ve komisyon kontrolü. Adaya hatanın varlığı söylenir, doğru tutar yalnız İK raporunda | API + tarayıcı |
+| Prim kampanyası | Tanım `commission_policy` (60 gün, 5.000 USD KDV hariç, 500 USD). CONTROL › Prim kampanyası: varsayılan kapalı, "KAMPANYA AÇ" onayıyla etkin; temsilci bazında doğrulanmış satış, tek seferlik prim onayı; komisyon satırlarına dokunmaz | SQLite CONTROL testi |
+| Sonuçlandırma koşulu | V10 açıkken dersler, sınav, sunum, V9 laboratuvarları, doğrulama, müşteri kazanma laboratuvarı, AI müşteri görüşmeleri ve hatasız 60 günlük plan tamamlanmadan 409 | API testi |
+| İK raporu | 11 yetkinlik (0–100, kanıta dayalı), bütün sorular ve denemeler, sunum/medya, tam dökümler, laboratuvar, plan, ihlaller; PDF | API + PDF testi |

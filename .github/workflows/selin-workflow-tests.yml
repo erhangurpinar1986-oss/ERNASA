@@ -31,6 +31,9 @@ on:
       - 'academy_*.py'
       - 'ai_providers.py'
       - 'control/ai_admin.py'
+      - 'control/campaigns.py'
+      - 'control/commission_policy.py'
+      - 'control/sales_http.py'
       - 'control/billing_catalog.py'
       - 'scripts/build_academy_v10_demo.py'
       - 'tests/test_ai_providers.py'
@@ -76,7 +79,7 @@ jobs:
           tests/test_academy_assignments.py tests/test_academy_audio.py tests/test_academy_video.py
           tests/test_academy_v9_integration.py tests/test_academy_ai_selftest.py
           tests/test_academy_v9_quality.py tests/test_academy_v9_quality_browser.py tests/test_candidate_survey_origin.py
-          tests/test_academy_v10.py tests/test_academy_v10_browser.py tests/test_ai_providers.py tests/test_academy_v10_offline_demo.py
+          tests/test_academy_v10.py tests/test_academy_v10_browser.py tests/test_ai_providers.py tests/test_academy_v10_offline_demo.py tests/test_academy_v10_final.py tests/test_campaign.py
           tests/test_commission_policy.py tests/test_commission_fx.py tests/test_sales_hub.py
           tests/test_hr_flow_cancellation.py tests/test_hr_flow_cancellation_browser.py
           tests/test_control_hr_recipients.py

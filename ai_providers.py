@@ -109,7 +109,7 @@ SCHEMA = (
         PRIMARY KEY(provider, model))""",
 )
 _schema_lock = threading.Lock()
-_schema_ready = False
+_schema_ready = None  # hangi veritabanı için şema doğrulandı
 
 
 def initialize_schema():
@@ -119,11 +119,11 @@ def initialize_schema():
         for statement in SCHEMA:
             c.execute(statement)
         db.commit()
-        _schema_ready = True
+        _schema_ready = _db_key()
 
 
 def _ensure():
-    if not _schema_ready:
+    if _schema_ready != _db_key():
         initialize_schema()
 
 
@@ -132,11 +132,17 @@ def _now():
 
 
 # --------------------------------------------------------------------------- ayarlar (CONTROL)
-_cache = {"at": 0.0, "value": None}
+_cache = {"at": 0.0, "value": None, "db": None}
+
+
+def _db_key():
+    import database
+    return database.DATABASE_URL or str(getattr(database, "DATABASE_PATH", ""))
 
 
 def settings(fresh=False):
-    if not fresh and _cache["value"] is not None and time.monotonic() - _cache["at"] < 15:
+    if (not fresh and _cache["value"] is not None and _cache["db"] == _db_key()
+            and time.monotonic() - _cache["at"] < 15):
         return _cache["value"]
     _ensure()
     value = json.loads(json.dumps(DEFAULTS))
@@ -146,7 +152,7 @@ def settings(fresh=False):
         for row in c.fetchall():
             if row["key"] in DEFAULTS:
                 value[row["key"]] = json.loads(row["value_json"])
-    _cache.update(at=time.monotonic(), value=value)
+    _cache.update(at=time.monotonic(), value=value, db=_db_key())
     return value
 
 

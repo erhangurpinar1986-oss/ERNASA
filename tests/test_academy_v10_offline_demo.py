@@ -10,7 +10,10 @@ def test_offline_demo_runs_end_to_end_without_server(tmp_path, monkeypatch):
     spec = importlib.util.spec_from_file_location("build_demo", "scripts/build_academy_v10_demo.py")
     module = importlib.util.module_from_spec(spec)
     spec.loader.exec_module(module)
+    import os
+    before = os.environ.get("ERNASA_ACADEMY_V10")
     out = module.build(str(tmp_path / "ernasa_akademi_v10.html"))
+    assert os.environ.get("ERNASA_ACADEMY_V10") == before          # üretici ortamı kirletmez
     html = open(out, encoding="utf-8").read()
     assert "Çevrimdışı tanıtım dosyası" in html and "v10Screen" in html and "ERNASA_V10_OFFLINE_DEMO" in html
     with playwright.sync_playwright() as engine:
@@ -45,19 +48,44 @@ def test_offline_demo_runs_end_to_end_without_server(tmp_path, monkeypatch):
             page.locator('[data-screen="v10"]').first.click()
             page.wait_for_function("() => document.querySelectorAll('#v10CustomerCard .v10-msg').length === 3")
             page.check('input[name="v10Mode"][value="text"]')
-            for _ in range(16):
+            for _ in range(40):
                 if "Tamamlandı" in customer.locator(".v10-status").inner_text():
                     break
                 customer.locator("textarea").fill("Yazılı teyit ve CONTROL onayıyla ilerleriz; pilot planını paylaşırım.")
                 customer.get_by_role("button", name="Cevabı gönder").click()
                 page.wait_for_timeout(500)
             assert "Tamamlandı" in customer.locator(".v10-status").inner_text()
-            assert "Ürün referansı ve garanti isteyen müşteri" in customer.inner_text()
-            page.fill("#v10PlanText", "90 günlük hedefim 4 Growth ve 1 Eğitim Platformu müşterisi. " * 6)
+            shown = customer.inner_text()
+            assert "Şube müdürü · Toros Otomotiv (sentetik)" in shown and "Tanıtım yanıtı — gerçek sistemde AI üretir" in shown
+            assert "Ürünle ilgilenmez" not in shown                      # gizli profil gösterilmez
+            # Laboratuvar: kayıt edilir, değerlendirme yapılmadığı açıkça söylenir
+            lab = page.locator("#v10LabCard")
+            lab.locator("details.open:not(.submitted) textarea").fill("Lojistik sektöründe 200+ çalışanlı, ayda 50+ başvuru alan firmalar.")
+            lab.get_by_role("button", name="Aşamayı gönder").click()
+            page.wait_for_function("() => document.getElementById('v10LabStatus').textContent.includes('1/12')")
+            assert "Çevrimdışı tanıtımda değerlendirme yapılmaz" in lab.inner_text() and "Puan:" not in lab.inner_text()
+            lab.locator('input[name="v10Company"][value="atlas"]').check()
+            lab.locator("details.open:not(.submitted) textarea").fill("Atlas Lojistik 420 çalışanlı, ayda 85 başvuru.")
+            lab.get_by_role("button", name="Aşamayı gönder").click()
+            page.wait_for_function("() => document.getElementById('v10LabStatus').textContent.includes('2/12')")
+            assert "Sinan A." in lab.inner_text()                        # seçilen firmanın sentetik profilleri
+            # 60 günlük plan: CONTROL kataloğuyla tarayıcıda kontrol
+            for key, value in (("daily_research", 12), ("weekly_research", 60), ("contacts", 300), ("meetings", 60),
+                               ("demos", 30), ("offers", 20), ("sales", 8)):
+                page.fill(f"#v10p_{key}", str(value))
+            page.fill('[data-pkg="hr_flow:Growth:first"]', "5")
+            page.fill('[data-pkg="hr_flow:Business:first"]', "3")
+            page.fill("#v10PlanRevenue", "100")
+            page.fill("#v10PlanCommission", "687,50")
+            page.fill("#v10PlanText", "Haftalık takvim, CRM takibi ve demo sonrası 48 saat içinde teklif. " * 3)
+            page.click("#v10PlanCheck")
+            page.wait_for_function("() => document.getElementById('v10PlanStatus').textContent.includes('Toplam satış geliri')")
+            page.fill("#v10PlanRevenue", "2997,12")
             page.click("#v10PlanSend")
             page.wait_for_function("() => document.getElementById('v10PlanStatus').textContent.startsWith('✓')")
-            assert page.inner_text("#v10Done") == "3/3"
+            assert page.inner_text("#v10Done") == "3/4"
             assert "Eğitim Platformu — Starter: matrah 75 USD, KDV hariç satış 81.74 USD" in page.inner_text("#v10PlanRules")
+            assert "laboratuvar aşamaları değerlendirilmez" in page.inner_text("#v10Screen")
             assert page.evaluate("document.documentElement.scrollWidth") <= viewport[0]
             assert errors == [] and network == []
             page.screenshot(path=str(SHOTS / f"akademi_v10_cevrimdisi_{size}.png"), full_page=False)

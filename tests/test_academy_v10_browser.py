@@ -5,7 +5,9 @@ gönderilemeyen sesli cevabın cihazda saklanıp yeniden gönderilmesi, satış 
 import pytest
 
 from tests.test_academy_results import NAME, assign  # noqa: F401
+import academy_v10
 from tests.test_academy_v10 import FakeAI, academy, link_interview, v10  # noqa: F401
+from tests.test_academy_v10_final import ANSWERS, LONG, good_plan
 from tests.test_academy_v9_quality_browser import Network, _count, _wait
 from tests.test_hr_decision_center_browser import SHOTS, VIEWPORTS, _no_horizontal_overflow, playwright
 
@@ -36,7 +38,7 @@ def test_v10_candidate_flow_text_voice_resume_and_hr_report(v10):
                                                                "--use-fake-device-for-media-stream"])
         context, page, errors = _page(browser, net, token, VIEWPORTS["desktop"])
         page.locator('[data-screen="v10"]').first.click()
-        assert page.inner_text("#screenTitle") == "Yetkinlik doğrulaması ve AI müşteri"
+        assert page.inner_text("#screenTitle") == "Satış yeterliliği (V10)"
         card = page.locator("#v10VerificationCard")
         page.wait_for_function("() => document.querySelector('#v10VerificationCard .v10-status').textContent.includes('Henüz')")
         assert "Sentetik kişiye özel soru" not in page.inner_text("#v10Screen")      # sorular önceden gösterilmez
@@ -79,14 +81,41 @@ def test_v10_candidate_flow_text_voice_resume_and_hr_report(v10):
         customer = page.locator("#v10CustomerCard")
         customer.get_by_role("button", name="Başlat").click()
         page.wait_for_function("() => document.querySelectorAll('#v10CustomerCard .v10-msg.ai').length === 1")
-        assert "Mevcut ATS kullanan İK müdürü" in customer.inner_text() and "Fiyatı yüksek" not in customer.inner_text()
+        shown = customer.inner_text()
+        assert "Şirket sahibi · Demir Tekstil (sentetik)" in shown
+        assert not any(profile in shown for _, _, _, profile, _ in academy_v10.PERSONAS)   # karakter gizli
         customer.locator("textarea").fill("Mevcut ATS'nizi koruyarak pilot öneririm; indirim yetkim yok, CONTROL onayına sunarım.")
         customer.get_by_role("button", name="Cevabı gönder").click()
         page.wait_for_function("() => document.querySelectorAll('#v10CustomerCard .v10-msg.ai').length === 2")
-        # Satış planı: CONTROL kuralları ve iki ürünün fiyatları listelenir
+        # Müşteri kazanma laboratuvarı: aşama formu, sentetik firma kartı seçimi ve açıklamalı geri bildirim
+        lab = page.locator("#v10LabCard")
+        page.wait_for_function("() => document.getElementById('v10LabStatus').textContent.includes('0/12')")
+        lab.locator("details.open:not(.submitted) textarea").fill(ANSWERS["hedef"]["text"])
+        lab.get_by_role("button", name="Aşamayı gönder").click()
+        page.wait_for_function("() => document.getElementById('v10LabStatus').textContent.includes('1/12')")
+        assert "Puan: 82/100" in lab.inner_text() and "Sentetik hata açıklaması" in lab.inner_text()
+        lab.locator('input[name="v10Company"][value="ege"]').check()
+        lab.locator("details.open:not(.submitted) textarea").fill("Ege Yazılım 12 çalışanlı, yeni ürün lansmanı var; şu an işe alım planı yok." + LONG)
+        lab.get_by_role("button", name="Aşamayı gönder").click()
+        page.wait_for_function("() => document.getElementById('v10LabStatus').textContent.includes('2/12')")
+        assert "✗ Seçilen firmanın işe alım ihtiyacı düşük/yok" in lab.inner_text()
+        assert lab.get_by_role("button", name="Bu aşamayı tekrar dene (1/3)").count() == 1
+        # 60 günlük plan: hatalı hesap açıklanır (doğru tutar gösterilmez), düzeltilince gönderilir
         rules = page.inner_text("#v10PlanRules")
         assert "Yeni müşterinin ilk ürün aboneliği" in rules and "Eğitim Platformu — Starter: matrah 75 USD" in rules
-        page.fill("#v10PlanText", "90 günlük hedefim 4 Growth müşterisi. " * 12)
+        assert "5.000,00" in page.inner_text("#v10Campaign")
+        plan = good_plan()
+        for key in ("daily_research", "weekly_research", "contacts", "meetings", "demos", "offers", "sales"):
+            page.fill(f"#v10p_{key}", str(plan[key]))
+        page.fill('[data-pkg="hr_flow:Growth:first"]', "5")
+        page.fill('[data-pkg="hr_flow:Business:first"]', "3")
+        page.fill("#v10PlanRevenue", "3000")
+        page.fill("#v10PlanCommission", plan["commission_usd"])
+        page.fill("#v10PlanText", plan["narrative"])
+        page.click("#v10PlanCheck")
+        page.wait_for_function("() => document.getElementById('v10PlanStatus').textContent.includes('Düzeltilmesi gerekenler')")
+        assert "Toplam satış geliri" in page.inner_text("#v10PlanStatus") and "2997" not in page.inner_text("#v10PlanStatus")
+        page.fill("#v10PlanRevenue", plan["revenue_usd"])
         page.click("#v10PlanSend")
         page.wait_for_function("() => document.getElementById('v10PlanStatus').textContent.startsWith('✓')")
         assert _no_horizontal_overflow(page) and errors == []
@@ -95,6 +124,8 @@ def test_v10_candidate_flow_text_voice_resume_and_hr_report(v10):
         context, page, errors = _page(browser, net, token, VIEWPORTS["mobile"])
         page.locator('[data-screen="v10"]').first.click()
         page.wait_for_function("() => document.querySelectorAll('#v10CustomerCard .v10-msg').length >= 3")
+        page.wait_for_function("() => document.getElementById('v10LabStatus').textContent.includes('2/12')")
+        page.wait_for_function(f"() => document.getElementById('v10PlanRevenue').value === '{plan['revenue_usd']}'")  # plan geri gelir
         assert _no_horizontal_overflow(page) and errors == []
         page.screenshot(path=str(SHOTS / "akademi_v10_musteri_mobile.png"), full_page=True)
         context.close()
@@ -107,8 +138,9 @@ def test_v10_candidate_flow_text_voice_resume_and_hr_report(v10):
         view.goto(f"{BASE}/egitim-sonuc/{ref}")
         view.wait_for_selector("#report:not([hidden])")
         text = view.inner_text("main")
-        for expected in ("Kişiye özel yetkinlik doğrulaması, AI müşteri görüşmesi ve satış planı", "Mülakat cevaplarına dayalı",
-                         "Ticari hedef ve faaliyet planı", "AI müşteri görüşmesi"):
+        for expected in ("Akademi V10 — yetkinlik doğrulaması, müşteri kazanma laboratuvarı", "Mülakat cevaplarına dayalı",
+                         "60 günlük satış faaliyet planı", "AI müşteri görüşmeleri", "Müşteri kazanma laboratuvarı (sentetik senaryo)",
+                         "2/12 aşama", "Gelir (KDV hariç): aday " + plan["revenue_usd"]):
             assert expected in text, expected
         view.locator("#v10 details").first.locator("summary").click()
         assert view.locator("audio[src*='/api/egitim/ik/v10-ses/']").count() == 2

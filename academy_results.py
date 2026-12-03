@@ -221,7 +221,7 @@ ACTIVITY_KINDS = {
     "practice": "Ders uygulama yanıtı (yazılı)", "roleplay": "Satış görüşmesi provası / itiraz karşılama",
     "iklab": "İK uygulama laboratuvarı (simülasyon)", "saleslab": "Satış paneli simülasyonu",
     "written_presentation": "Yazılı sunum", "audio_presentation": "Sesli sunum",
-    "video_presentation": "Görüntülü sunum", "sales_plan": "Ticari hedef ve faaliyet planı (V10)",
+    "video_presentation": "Görüntülü sunum",
 }
 
 
@@ -238,8 +238,6 @@ def activity_kind(activity_id, modules):
             if question:
                 return "roleplay", {"level": int(parts[1]), "index": int(parts[2]), "question": question}
     elif activity_id in ("iklab", "saleslab", "written_presentation", "audio_presentation", "video_presentation"):
-        return activity_id, {}
-    elif activity_id == "sales_plan" and academy_v10.enabled():
         return activity_id, {}
     raise HTTPException(422, "Eğitim faaliyeti geçersiz.")
 
@@ -812,7 +810,8 @@ def _v10_status(v10):
     v10 = v10 or {}
     return {"verification": (v10.get("verification") or {}).get("status", "not_started"),
             "customer": (v10.get("customer") or {}).get("status", "not_started"),
-            "sales_plan": "submitted" if v10.get("sales_plan") else "not_started"}
+            "lab": f'{(v10.get("lab") or {}).get("done", 0)}/12',
+            "sales_plan": ("submitted" if not v10["sales_plan"]["checks"]["errors"] else "needs_fix") if v10.get("sales_plan") else "not_started"}
 
 
 class FinalizeIn(BaseModel):
@@ -843,6 +842,10 @@ def finalize(token: str, body: FinalizeIn, request: Request):
                     "ai_status": existing["ai_status"],
                     "message": "Eğitimin daha önce sonuçlandırıldı. Mükerrer rapor oluşturulmadı."}
         snapshot = build_snapshot(base, attempts, events, media, {"status": "finalized", "finalized_at": stamp(moment)})
+        if academy_v10.enabled() and snapshot["missing"]:
+            # V10: zorunlu faaliyetler tamamlanmadan eğitim sonuçlandırılmaz (eksikler tamamlanmış gösterilmez)
+            raise HTTPException(409, "Eğitim henüz sonuçlandırılamaz. Tamamlanması gerekenler: " + "; ".join(snapshot["missing"][:12])
+                                + (f" (+{len(snapshot['missing']) - 12} diğer)" if len(snapshot["missing"]) > 12 else ""))
         snapshot["unsent_recordings"] = [kind for kind in body.unsent_recordings if kind in ("ses", "video")]
         payload = json.dumps(snapshot, ensure_ascii=False)
         if existing is None:
@@ -1103,6 +1106,7 @@ class Erase(BaseModel):
 
 
 ERASE_TABLES = ("ernasa_training_v10_audio", "ernasa_training_v10_turns", "ernasa_training_v10_sessions",
+                "ernasa_training_v10_lab", "ernasa_training_v10_lab_drafts", "ernasa_training_v10_plan",
                 "ernasa_training_exam_results", "ernasa_training_answer_attempts", "ernasa_training_activity_events", "ernasa_training_media_meta",
                 "ernasa_training_results", "ernasa_training_reviews", "ernasa_training_audio", "ernasa_training_video",
                 "ernasa_training_media_context", "ernasa_training_v9_progress")
@@ -1238,8 +1242,8 @@ def evidence_sources(base, attempts, events, media):
 
 def areas_for(sources):
     """V10 kanıtı (doğrulama, AI müşteri görüşmesi, satış planı) varsa V10 alanları da değerlendirilir."""
-    if any(key.startswith(("D:", "G:", "H")) for key in sources):
-        return AREAS + academy_v10.AREAS_V10
+    if any(key.startswith(("D:", "G:", "H", "L:")) for key in sources):
+        return academy_v10.AREAS_V10
     return AREAS
 
 
@@ -1570,30 +1574,71 @@ def build_pdf(data, origin, generated_by=None):
             story += [p(a["label"] + " — konuşma dökümü (otomatik)", head), p(a["media"]["transcript"][:6000], body)]
     v10 = data.get("v10")
     if v10:
-        story += [Spacer(1, 8), p("Akademi V10 — kişiye özel yetkinlik doğrulaması, AI müşteri görüşmesi ve satış planı", head)]
-        ver, cus, plan = v10.get("verification"), v10.get("customer"), v10.get("sales_plan")
+        story += [Spacer(1, 8), p("Akademi V10 — yetkinlik doğrulaması, müşteri kazanma laboratuvarı, AI müşteri görüşmeleri "
+                                  "ve 60 günlük satış planı", head)]
+        ver, cus, plan, lab = v10.get("verification"), v10.get("customer"), v10.get("sales_plan"), v10.get("lab")
         status_tr = {"completed": "Tamamlandı", "active": "Devam ediyor"}
         story.append(table([["Faaliyet", "Durum", "Ayrıntı"],
             ["Kişiye özel yetkinlik doğrulaması", status_tr.get((ver or {}).get("status"), "Yapılmadı"),
              "" if not ver else (f"Biçim: {'sesli' if ver['mode'] == 'voice' else 'yazılı'} · Süre: {_duration(ver['duration_seconds'])} · "
                                  + ("Mülakat cevaplarına dayalı" if ver.get("interview_available") else "Mülakat verisi yok; Akademi sonuçlarına dayalı")
                                  + (" · AI ile kişiselleştirildi" if ver.get("ai_generated") else " · Standart eşdeğer sorular"))],
-            ["AI müşteri görüşmesi", status_tr.get((cus or {}).get("status"), "Yapılmadı"),
+            ["Müşteri kazanma laboratuvarı", "Tamamlandı" if (lab or {}).get("completed") else
+             (f"{lab['done']}/{lab['total']} aşama" if lab else "Yapılmadı"),
+             "" if not lab else "Ortalama puan: " + str(round(sum(x["score"] for x in lab["stages"] if x.get("score") is not None)
+                                                               / max(1, sum(1 for x in lab["stages"] if x.get("score") is not None))))],
+            ["AI müşteri görüşmeleri", status_tr.get((cus or {}).get("status"), "Yapılmadı"),
              "" if not cus else f"Biçim: {'sesli' if cus['mode'] == 'voice' else 'yazılı'} · Süre: {_duration(cus['duration_seconds'])} · "
-                                f"Ele alınan müşteri rolü: {cus['personas_covered']}/6"],
-            ["Ticari hedef ve faaliyet planı", "Gönderildi" if plan else "Yapılmadı",
-             _fmt(plan["submitted_at"]) if plan else ""]], [w * 0.3, w * 0.15, w * 0.55]))
-        flags = [f for block in (ver, cus, plan) for f in ((block or {}).get("flags") or [])]
-        story.append(p("CONTROL/ürün uyumu — inceleme gerektiren ifadeler (kural tabanlı; otomatik karar değildir)", body))
+                                f"Görüşülen müşteri: {cus['personas_covered']}/{cus.get('personas_total', 8)}"],
+            ["60 günlük satış faaliyet planı", ("Gönderildi" if not plan["checks"]["errors"] else "Hatalı (düzeltilmedi)") if plan else "Yapılmadı",
+             f"Sürüm {plan['version']} · {_fmt(plan['submitted_at'])}" if plan else ""]], [w * 0.3, w * 0.17, w * 0.53]))
+        flags = [f for block in (ver, cus) for f in ((block or {}).get("flags") or [])]
+        flags += [f for x in (lab or {}).get("stages", []) for f in (x.get("flags") or [])]
+        story.append(p("Ticari kural ihlali şüphesi — CONTROL/ürün uyumu (kural tabanlı; otomatik karar değildir)", body))
         story.append(table([["İşaret", "Adayın ifadesi"]] + [[f["label"], f["quote"]] for f in flags[:30]], [w * 0.3, w * 0.7])
                      if flags else p("İşaretlenen ifade yok.", small))
-        for title_, block in (("Yetkinlik doğrulaması — konuşma dökümü", ver), ("AI müşteri görüşmesi — konuşma dökümü", cus)):
+        if lab:
+            story.append(p("Müşteri kazanma laboratuvarı — aşama sonuçları (sentetik senaryo)", body))
+            rows = [["Aşama", "Puan", "Değerlendirme"]]
+            for x in lab["stages"]:
+                if x["status"] != "submitted":
+                    rows.append([f"{x['no']}. {x['title']}", "—", "Yapılmadı"])
+                    continue
+                failed = "; ".join(c["label"] for c in x["checks"] if not c["ok"])
+                ai_part = ""
+                if x.get("ai"):
+                    ai_part = ("\nHatalar: " + "; ".join(x["ai"]["errors"]) if x["ai"]["errors"] else "") + \
+                              ("\nGeliştirilecek: " + "; ".join(x["ai"]["improvements"]) if x["ai"]["improvements"] else "")
+                rows.append([f"{x['no']}. {x['title']}" + (f" ({x['attempts']} deneme)" if x["attempts"] > 1 else ""),
+                             str(x["score"]), ("AI + kural" if x["source"] == "ai" else "Yalnız kural (AI yok)")
+                             + (f"\nKarşılanmayan kurallar: {failed}" if failed else "\nBütün kurallar karşılandı") + ai_part])
+            story.append(table(rows, [w * 0.3, w * 0.08, w * 0.62]))
+        if cus and cus.get("personas"):
+            story.append(p("AI müşteri görüşmeleri — sonuçlar (müşteri profilleri adaya gösterilmedi)", body))
+            story.append(table([["Müşteri (sentetik)", "İkna", "Sonuç ve gerekçe"]] +
+                [[f"{x['label']}\n{x['profile']}", f"{x['persuasion_start']} → {x['persuasion_end'] if x['persuasion_end'] is not None else '—'}",
+                  (f"{x['outcome_label']}{' (kural)' if x.get('outcome_source') == 'rule' else ''}: {x['outcome_reason'] or ''}"
+                   if x.get("outcome") else "Görüşülmedi")] for x in cus["personas"]], [w * 0.38, w * 0.1, w * 0.52]))
+        if plan:
+            pl, ch = plan["plan"], plan["checks"]
+            story.append(p("60 günlük satış faaliyet planı", body))
+            story.append(table([["Hedef", "Değer"],
+                ["Günlük / haftalık müşteri araştırması", f"{pl['daily_research']} / {pl['weekly_research']}"],
+                ["İlk iletişim · görüşme · demo · teklif · satış", f"{pl['contacts']} · {pl['meetings']} · {pl['demos']} · {pl['offers']} · {pl['sales']}"],
+                ["Ürün ve paketler", ", ".join(f"{k} × {v}" for k, v in pl["packages"].items() if v) or "—"],
+                ["Toplam satış geliri (KDV hariç)", f"Aday: {pl['revenue_usd']} USD · CONTROL: {ch['expected_revenue_usd']} USD"],
+                ["Beklenen komisyon", f"Aday: {pl['commission_usd']} USD · CONTROL: {ch['expected_commission_usd']} USD"],
+                ["Hesap/tutarlılık hataları", "; ".join(ch["errors"]) or "Yok"],
+                ["Uyarılar", "; ".join(ch["warnings"]) or "Yok"],
+                ["Prim kampanyası", ch["campaign"]["text"] + (" Plan eşiği karşılıyor." if ch["campaign"]["threshold_reached_in_plan"] else "")],
+                ["Gönderim sayısı", str(plan["versions"])]], [w * 0.35, w * 0.65]))
+            if pl.get("narrative"):
+                story.append(p("Uygulama yöntemi: " + pl["narrative"][:3000], small))
+        for title_, block in (("Yetkinlik doğrulaması — konuşma dökümü", ver), ("AI müşteri görüşmeleri — tam konuşma dökümü", cus)):
             if block and block["turns"]:
                 speaker = (lambda t: "Soru" if t["role"] == "ai" else "Aday") if block is ver else \
                           (lambda t: "Müşteri" if t["role"] == "ai" else "Aday")
-                story += [p(title_, body), p("\n".join(f"{speaker(t)}: {t['text']}" for t in block["turns"])[:12000], small)]
-        if plan:
-            story += [p("Ticari hedef ve faaliyet planı", body), p(plan["text"][:6000], small)]
+                story += [p(title_, body), p("\n".join(f"{speaker(t)}: {t['text']}" for t in block["turns"])[:20000], small)]
     ai = data.get("ai")
     story += [Spacer(1, 8), p("Yapay zekâ değerlendirmesi (karar desteği)", head)]
     if ai:
