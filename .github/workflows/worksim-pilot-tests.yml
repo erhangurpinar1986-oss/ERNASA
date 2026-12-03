@@ -1,0 +1,30 @@
+name: ERNASA WORKSIM pilot tests
+on:
+  push:
+    branches:
+      - feature/worksim-pilot-20261205
+  pull_request:
+    paths:
+      - worksim/**
+      - control/billing_catalog.py
+      - control/commission_policy.py
+      - tests/test_worksim_pilot.py
+      - .github/workflows/worksim-pilot-tests.yml
+jobs:
+  test-worksim:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.11'
+      - name: Install test runner
+        run: python -m pip install pytest
+      - name: Run WORKSIM pilot tests (no network, separate SQLite)
+        env:
+          WORKSIM_AI_CUSTOMER: "off"
+        run: python -m pytest tests/test_worksim_pilot.py -q
+      - name: JS syntax
+        run: |
+          node --check worksim/static/candidate.js
+          node --check worksim/static/hr.js

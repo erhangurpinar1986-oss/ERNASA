@@ -6,3 +6,4 @@ __pycache__/
 .env
 ernasa.db
 .sales-test-state/
+.worksim-pilot/
