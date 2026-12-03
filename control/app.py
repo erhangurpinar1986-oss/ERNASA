@@ -9,9 +9,10 @@ import os
 from base64 import b64decode
 from email.parser import BytesParser
 from email.policy import default as email_policy
-from . import address_catalog, billing_http, demo, firma, ik_bridge, interview_templates, sales, sales_http
+from . import address_catalog, billing_http, firma, ik_bridge, interview_templates, sales, sales_http
 from contextlib import closing
 from datetime import date, timedelta
+from . import demo
 from http.cookies import SimpleCookie
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
