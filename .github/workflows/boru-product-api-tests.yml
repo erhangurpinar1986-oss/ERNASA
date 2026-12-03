@@ -5,6 +5,7 @@ on:
       - boru_product_api.py
       - backend/main.py
       - tests/test_boru_product_api.py
+      - tests/test_integration_defaults.py
       - .github/workflows/boru-product-api-tests.yml
 permissions:
   contents: read
@@ -18,4 +19,4 @@ jobs:
           python-version: '3.12'
       - run: python -m pip install -r requirements.txt pytest
       - run: python -c "import boru_product_api as b; assert b.router is not None; print('router hazır')"
-      - run: python -m pytest tests/test_boru_product_api.py -q
+      - run: python -m pytest tests/test_boru_product_api.py tests/test_integration_defaults.py -q
