@@ -236,7 +236,9 @@ def test_month_reset_and_istanbul_boundary(db):
 def test_real_bank_payment_counts_in_istanbul_month(db):
     """End-to-end booking engine: 30.11 21:30 UTC is already 01.12 in Istanbul."""
     _, prop = sale(db, 3)
-    pay_bank(db, prop, plan="PRO", now=datetime(2026, 11, 30, 21, 30, tzinfo=timezone.utc))
+    from control.billing_catalog import HR_FLOW
+    top = next(p.name for p in HR_FLOW if p.commission_usd == Decimal("999.99"))      # catalog name differs per release
+    pay_bank(db, prop, plan=top, now=datetime(2026, 11, 30, 21, 30, tzinfo=timezone.utc))
     assert "rep-a" not in summary(db, "2026-11")
     s = summary(db, "2026-12")["rep-a"]
     assert s["eligible_basis"] == Decimal("999.99") and s["commission"] == Decimal("250.00")

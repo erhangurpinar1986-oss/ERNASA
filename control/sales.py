@@ -321,7 +321,7 @@ def is_reacquisition(db, c, commission_fx, collected_on):
     new period starts and before the collection (no continuous coverage = not an extension), the customer has
     no other active product, and the end, the new period start and the collection are not in the same calendar
     month (same-month cancel + re-subscribe is not a new sale). At most one re-acquisition per customer,
-    product and month (also a unique index), so artificial cancellations cannot repeat the %25."""
+    product and month (also a unique index), so artificial cancellations cannot repeat the acquisition rate."""
     from datetime import timedelta
     end, start = commission_fx.get('previous_period_end'), commission_fx.get('period_start')
     if not commission_fx.get('prior_paid_periods') or not end or not start or commission_fx.get('other_product_active'):
