@@ -47,7 +47,7 @@ Bu sürüm **kurucu onayı olmadan canlıya alınmaz.** Render `ERNASA` servisin
 ## 6. Son kalite kontrolü (02.12.2026) eklemeleri
 
 * **Ticari kurallar — tek kaynak ERNASA CONTROL (kurucu kararı 02.12.2026 14:34):** oranlar
-  `control/commission_policy.py` (ilk ürün %25 → %5 · yükseltme ayı %0 → %5 · ikinci ürün ilk dönem %0 → %5 ·
+  `control/commission_policy.py` (EK-1 Sürüm 2, 28.11.2026: ilk ürün %25 → %5 · yükseltme ayı pozitif matrah farkı × %2, sonra yeni paket × %5 · ikinci ürün ilk dönem dahil %5 ·
   yeniden abonelik %5 · mevcut müşteri %0 · WhatsApp API komisyon dışı · özel proje CONTROL kararı), paketler ve
   fiyatlar `control/billing_catalog.py` (Starter/Growth/Business/Enterprise; satış = matrah × 1,0899; KDV %20 ayrı;
   ödeme maliyeti ve KDV matraha dahil değil). Ödeme motoru, teklif/ödeme ekranları, Sales Hub, komisyon raporu,

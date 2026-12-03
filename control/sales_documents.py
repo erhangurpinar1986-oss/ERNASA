@@ -51,8 +51,8 @@ def contract_annex():
                      f"{_m(gross_with_vat_usd(p.monthly_usd))} | {_m(p.commission_usd)} | "
                      f"{_m(commission_usd(p.commission_usd, P.ACQUISITION_FIRST))} | "
                      f"{_m(commission_usd(p.commission_usd, P.ACQUISITION_LATER))} |")
-    lines += ["", f"**Paket yükseltme (yükseltme ayı %{P.UPGRADE_MONTH}, sonraki dönemler yeni paket × %{P.UPGRADE_LATER}):**", "",
-              f"| Yükseltme | Yükseltme ayı (USD) | Sonraki dönem (USD) |", "|---|---:|---:|"]
+    lines += ["", f"**Paket yükseltme (yükseltme ayı: {P.upgrade_month_text()}; sonraki dönemler yeni paket × %{P.UPGRADE_LATER}):**", "",
+              f"| Yükseltme | Yükseltme ayı · matrah farkı × %{P.UPGRADE_MONTH} (USD) | Sonraki dönem (USD) |", "|---|---:|---:|"]
     lines += [f"| {a} → {b} | {_m(m)} | {_m(l)} |" for a, b, m, l in P.upgrade_examples()]
     lines += ["", f"**Örnekler (satışta uygulanan kur {_m(P.EXAMPLE_FX)} TL):**", "",
               "| Durum | USD hesap | Kesinleşen TL |", "|---|---|---:|"]

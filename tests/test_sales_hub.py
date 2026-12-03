@@ -136,7 +136,7 @@ def test_proposal_revision_official_price_and_decision_history(store):
 
 @pytest.mark.parametrize('kind,classification,rates', [
     ('subscription','new',[25,5]),('subscription','existing',[0,0]),
-    ('addon','existing',[0,0]),('addon','new',[0,5]),('upgrade','new',[0,5])])
+    ('addon','existing',[0,0]),('addon','new',[5,5])])
 def test_commission_rates_collections_and_provider_costs(store,kind,classification,rates):
     db,_ = store
     _,_,p = setup_sale(db,kind,classification)
@@ -533,9 +533,10 @@ def test_control_and_sales_hub_sessions_never_mix(store, web):
     assert http(web, '/sales/official?id=x', cookie='control_session=founder-cookie')[0] == 303
 
 
-def test_manual_upgrade_collection_books_zero_in_upgrade_month(store):
-    """Politika 2026-12-02: paket yükseltme ayı %0 — manuel TL girişinde tahmini komisyon üretilmez."""
+def test_manual_upgrade_collection_goes_to_review_not_a_guessed_commission(store):
+    """%2 needs the verified USD basis difference; a manual TRY entry cannot provide it."""
     db,_ = store
     _,_,p = setup_sale(db,'upgrade','new')
-    collect(db,p)
-    assert [tuple(r) for r in db.execute('SELECT rate, amount_minor FROM sales_commissions')] == [(0, 0)]
+    with pytest.raises(sales.Invalid, match='CONTROL incelemesine'):
+        collect(db,p)
+    assert db.execute('SELECT COUNT(*) FROM sales_commissions').fetchone()[0] == 0

@@ -378,3 +378,13 @@ def test_dialog_falls_back_when_primary_model_is_retired(monkeypatch):
     monkeypatch.setattr(ai_service, "client", Client())
     monkeypatch.delenv("ERNASA_V10_DIALOG_MODEL", raising=False)
     assert ai_service.v10_dialog("x") == '{"ok": true}' and used == ["gpt-5-mini", "gpt-5"]
+
+
+def test_control_facts_and_flags_follow_ek1_v2_commission_rules():
+    """EK-1 Sürüm 2: yükseltme ayı matrah farkı × %2, ikinci ürün ilk dönem dahil %5 — V10 bağlamı CONTROL'den gelir."""
+    facts = academy_v10.control_facts()
+    assert "pozitif fark üzerinden %2" in facts and "ilk abonelik dönemi dahil her uygun dönem %5" in facts
+    assert "yükseltme ayı: %0" not in facts.lower()
+    flags = lambda t: {f["label"] for f in academy_v10.control_flags(t)}
+    assert flags("Starter'dan Enterprise'a geçişte yükseltme ayı komisyonu 18,00 USD.") == set()
+    assert flags("Eğitim Starter ilk dönem komisyonu 3,75 USD.") == set()

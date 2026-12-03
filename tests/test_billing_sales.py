@@ -151,13 +151,13 @@ def test_checkout_reuses_live_link_refuses_paid_and_needs_flag(db, monkeypatch):
         bp.start_checkout(db, **{**kw, "ref": ref2})
 
 
-def test_existing_customer_zero_and_second_product_zero_then_five_percent(db):
+def test_existing_customer_zero_and_second_product_five_percent_from_first_period(db):
     _, _, prop = approved_proposal(db, classification="existing")
     pay(db, link(db, prop, "P-1"), "o1")
     _, _, prop2 = approved_proposal(db, kind="addon", company=21, tax="2234567890")
     pay(db, link(db, prop2, "P-2", product="education", plan="Growth"), "o2")
-    # policy 2026-12-02: existing (not won) customer %0; second product of a won customer %0 in its first period
-    assert [r[0] for r in db.execute("SELECT rate FROM sales_commissions")] == [0, 0]
+    # EK-1 Sürüm 2 (28.11.2026): existing (not won) customer %0; second product of a won customer %5 incl. first period
+    assert [r[0] for r in db.execute("SELECT rate FROM sales_commissions")] == [0, 5]
     pay(db, link(db, prop2, "P-3", product="education", plan="Growth", start=date(2027, 1, 1)), "o3")
     assert [r[0] for r in db.execute("SELECT rate FROM sales_commissions ORDER BY rowid")][-1] == 5  # sonraki dönem %5
 

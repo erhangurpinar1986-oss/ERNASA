@@ -219,9 +219,11 @@ def _allowed_amounts():
         allowed |= {p.monthly_usd, p.commission_usd, billing_catalog.gross_with_vat_usd(p.monthly_usd)}
         for rate in {policy.ACQUISITION_FIRST, policy.ACQUISITION_LATER, policy.UPGRADE_LATER, policy.SECOND_PRODUCT_LATER}:
             allowed.add(billing_catalog.commission_usd(p.commission_usd, rate))
+    for _, _, month, later in policy.upgrade_examples():  # yükseltme ayı: matrah farkı × oran (CONTROL)
+        allowed |= {month, later}
     for p in billing_catalog.EDUCATION:
         allowed |= {p.monthly_usd, p.commission_usd, billing_catalog.gross_with_vat_usd(p.monthly_usd)}
-        for rate in {policy.SECOND_PRODUCT_LATER, policy.ACQUISITION_FIRST, policy.ACQUISITION_LATER}:
+        for rate in {policy.SECOND_PRODUCT_FIRST, policy.SECOND_PRODUCT_LATER, policy.ACQUISITION_FIRST, policy.ACQUISITION_LATER}:
             allowed.add(billing_catalog.commission_usd(p.commission_usd, rate))
     return {a.quantize(Decimal("0.01")) for a in allowed}
 

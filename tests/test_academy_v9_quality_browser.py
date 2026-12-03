@@ -220,12 +220,16 @@ def test_exam_statuses_commission_lab_and_mobile_layout(academy):
                 assert page.locator("#commissionFromWrap").is_hidden()
                 page.select_option("#commissionPlan", "hr_flow:Enterprise")
                 page.select_option("#commissionKind", "upgrade_month")
-                assert page.inner_text("#commissionValue").startswith("0,00 USD")
+                assert page.locator("#commissionFromWrap").is_visible()  # eski paket seçimi (matrah farkı)
+                page.select_option("#commissionFromPlan", "hr_flow:Starter")
+                assert page.inner_text("#commissionValue").startswith("18,00 USD")   # (999,99 − 99,99) × %2
+                page.select_option("#commissionFromPlan", "hr_flow:Growth")
+                assert page.inner_text("#commissionValue").startswith("15,00 USD")   # (999,99 − 249,99) × %2
                 page.select_option("#commissionKind", "upgrade_later")
                 assert page.inner_text("#commissionValue").startswith("50,00 USD")
                 page.select_option("#commissionPlan", "education:Starter")
                 page.select_option("#commissionKind", "second_product_first")
-                assert page.inner_text("#commissionValue").startswith("0,00 USD")
+                assert page.inner_text("#commissionValue").startswith("3,75 USD")    # ilk dönem dahil %5
                 page.select_option("#commissionKind", "second_product_later")
                 assert page.inner_text("#commissionValue").startswith("3,75 USD")
                 page.select_option("#commissionKind", "existing_customer")
