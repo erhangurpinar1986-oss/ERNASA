@@ -9,10 +9,13 @@ import json
 import re
 import secrets
 import time
+
+from .billing_catalog import PAYMENT_COST_RATE, VAT_RATE, gross_with_vat_usd
+
 from decimal import Decimal
 from urllib.parse import parse_qs, urlsplit
 
-from .billing_catalog import EDUCATION, HR_FLOW, PAYMENT_COST_RATE, VAT_RATE, gross_with_vat_usd
+from .billing_catalog import EDUCATION, HR_FLOW
 from . import sales
 
 LABELS = {
