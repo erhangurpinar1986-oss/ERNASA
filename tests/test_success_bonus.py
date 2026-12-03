@@ -485,7 +485,7 @@ def test_finalised_bonus_is_shown_as_final_to_the_representative(db):
 
 def test_http_tabs_and_commands_are_wired():
     source = open(sales_http.__file__, encoding="utf-8").read()
-    assert "('bonus','Başarı primim')" in source and "'finance','bonus','payments'" in source
+    assert "('bonus','Başarı primim')" in source and sales_http.REP_EXTRA_TABS == ("bonus",)
     assert "action.startswith('bonus_')" in source
     assert set(sb.COMMANDS) == {"bonus_accrue", "bonus_action", "bonus_pay", "bonus_offset", "bonus_project"}
     assert "partial_refund" in sales.COMMANDS

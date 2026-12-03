@@ -244,8 +244,10 @@ KURALLAR:
 """
 
     with ai_slot():
-        response = client.with_options(timeout=90, max_retries=0).responses.create(
-            model="gpt-5",
+        # Uzun CV + 10 cevaplık raporlar 90 sn'yi aşabiliyordu (02.12.2026 APITimeoutError); kuyruk kirası buna göre ayarlı.
+        response = client.with_options(timeout=int(os.getenv("ERNASA_INTERVIEW_REPORT_TIMEOUT", "240")),
+                                       max_retries=0).responses.create(
+            model=os.getenv("ERNASA_INTERVIEW_REPORT_MODEL", "gpt-5"),
             input=prompt
         )
 

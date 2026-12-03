@@ -1824,6 +1824,12 @@ def flow_decision_center_decide(application_id: str, body: hr_flow_decisions.Dec
     return hr_flow_decisions.decide(actor, application_id, body)
 
 
+@app.post("/api/ik/flow/decision-center/{application_id}/report/regenerate")
+def flow_decision_center_regenerate_report(application_id: str, actor: portal_access.Actor = Depends(require_combined)):
+    require_manager(actor)
+    return hr_flow_decisions.regenerate_report(actor, application_id)
+
+
 @app.get("/mulakat-uygunluk/{token}")
 def flow_booking_page(token: str, request: Request):
     portal = portal_access.portal_for(request)
@@ -2843,7 +2849,8 @@ def get_hr_interview_detail(token: str, _ik: portal_access.Actor = Depends(requi
             can_retry = cursor.fetchone() is None and assessment_status in ("not_started","failed")
             return {"success": True, "interview": interview_data, "answers": [dict(row) for row in answer_rows],
                     "job_fit_analysis": saved_report["job_fit_analysis"] if saved_report else "",
-                    "assessment_status":assessment_status, "can_retry_assessment":can_retry}
+                    "assessment_status":assessment_status, "can_retry_assessment":can_retry,
+                    "assessment": interview_assessments.detail(cursor,_ik.company_id,token)}
         if saved_report:
             job_fit_analysis = saved_report["job_fit_analysis"]
         else:
