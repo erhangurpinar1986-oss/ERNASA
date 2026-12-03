@@ -154,6 +154,8 @@ def initialize_database():
     """)
     cursor.execute("CREATE INDEX IF NOT EXISTS company_positions_tenant ON company_positions(company_id)")
     ats_schema.initialize(cursor)
+    import interview_assessments
+    interview_assessments.initialize(cursor)
     columns = {
         'position_id': 'TEXT REFERENCES company_positions(id)',
         'created_by': 'BIGINT',
