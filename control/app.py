@@ -12,6 +12,7 @@ from email.policy import default as email_policy
 from . import address_catalog, billing_http, firma, ik_bridge, interview_templates, sales, sales_http
 from contextlib import closing
 from datetime import date, timedelta
+from . import demo
 from http.cookies import SimpleCookie
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
@@ -1449,6 +1450,17 @@ class Handler(BaseHTTPRequestHandler):
                     operation = data.get('operation')
                     if size > 4096 and operation != 'company_logo':
                         return self.reply(400)
+                    if operation in demo.OPERATIONS:
+                        demo.ensure_schema(self.server)
+                        try:
+                            with db:
+                                db.execute('BEGIN IMMEDIATE')
+                                result = demo.respond(db,data)
+                        except sales.Invalid as error:
+                            result = {'error':{'status':error.status,'detail':str(error)}}
+                        except (sqlite3.IntegrityError, psycopg2.IntegrityError):
+                            result = {'error':{'status':409,'detail':'Seçtiğiniz saat az önce doldu. Lütfen başka bir saat seçin.'}}
+                        return self.reply(200,json.dumps(result).encode(),'application/json')
                     account_ops = ('self','change_own_password','company_settings','company_sector','company_logo')
                     if operation in (*account_ops,'login','personnel_list','personnel_update','personnel_create','personnel_reset','personnel_grants'):
                         try:

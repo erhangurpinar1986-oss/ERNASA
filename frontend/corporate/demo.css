@@ -1,0 +1,40 @@
+/* ERNASA · Demo Talep Et sayfası ve ana sayfa demo butonları */
+.header-cta.demo-cta{margin-left:10px;background:transparent;border:1px solid #40baff;box-shadow:none}
+.header-cta.demo-cta + .header-cta{margin-left:0}
+.nav .nav-demo{display:none}
+@media(max-width:1150px){.nav .nav-demo{display:inline;color:#5fe0ff;font-weight:800}}
+.demo-page{min-height:100vh;display:flex;flex-direction:column}
+.demo-back{margin-left:auto;font-size:13px;color:#8adfff;font-weight:700}
+.demo-main{flex:1;padding:64px 0 90px;background:radial-gradient(ellipse at 85% 0%,#0d3c6155,transparent 45%),radial-gradient(ellipse at 0% 90%,#063b5c40,transparent 45%),var(--bg)}
+.demo-layout{display:grid;grid-template-columns:.9fr 1.1fr;gap:64px;align-items:start}
+.demo-intro h1{font-size:clamp(36px,4.2vw,58px);line-height:1.1;letter-spacing:-2px;margin:16px 0 18px;font-weight:900}
+.demo-intro h1 em{font-style:normal;background:linear-gradient(95deg,#42e3ff,#4b9eff 65%,#b1a1ff);-webkit-background-clip:text;background-clip:text;color:transparent}
+.demo-intro>p{color:#c4d6e6;font-size:15px;line-height:1.85;max-width:520px}
+.demo-steps{list-style:none;padding:0;margin:30px 0;display:grid;gap:12px;counter-reset:s}
+.demo-steps li{counter-increment:s;position:relative;padding:15px 16px 15px 58px;border:1px solid #1e4966;border-radius:13px;background:linear-gradient(135deg,#0a2039,#071327)}
+.demo-steps li:before{content:counter(s);position:absolute;left:16px;top:50%;transform:translateY(-50%);display:grid;place-items:center;width:28px;height:28px;border-radius:50%;border:1px solid #3bd8ff;color:#5fe0ff;font-weight:800;font-size:13px}
+.demo-steps strong{display:block;font-size:14px}.demo-steps span{font-size:12px;color:#a6c0d7}
+.demo-honesty{font-size:12px!important;color:#8caec8!important;border-top:1px solid #234866;padding-top:14px}
+.demo-card{padding:34px;border:1px solid #3481aa;border-radius:18px;background:#05182dd9;box-shadow:0 30px 80px #00112466}
+.demo-card form{display:grid;gap:16px}
+.demo-grid{display:grid;grid-template-columns:1fr 1fr;gap:14px}
+.demo-card label{display:grid;gap:7px;font-size:12px;font-weight:700;color:#cfe3f2}
+.demo-card small{font-weight:500;color:#8faec5}
+.demo-card input:not([type=checkbox]),.demo-card select,.demo-card textarea{width:100%;padding:13px 14px;border:1px solid #2c5978;border-radius:10px;background:#04111f;color:#f4f8ff;font:inherit;font-size:14px;font-weight:500}
+.demo-card textarea{resize:vertical;min-height:80px}
+.demo-card input:focus,.demo-card select:focus,.demo-card textarea:focus{outline:2px solid #32cfff;outline-offset:1px;border-color:#32cfff}
+.demo-card [aria-invalid=true]{border-color:#ff8f7a!important}
+.demo-card select:disabled{opacity:.55}
+.demo-when{border:1px solid #1e4966;border-radius:13px;padding:14px 16px 16px;margin:0}
+.demo-when legend{font-size:12px;font-weight:800;color:#5fe0ff;padding:0 6px}
+.demo-check{grid-template-columns:20px 1fr!important;align-items:start;font-weight:500!important;line-height:1.6}
+.demo-check input{width:18px;height:18px;margin-top:2px;accent-color:#0bc7f7}
+.demo-check a{color:#66e3ff;text-decoration:underline}
+.demo-hp{position:absolute!important;left:-10000px;width:1px;height:1px;overflow:hidden}
+.demo-submit{justify-content:center;border:0;width:100%;font-size:14px}
+.demo-submit[disabled]{opacity:.6;cursor:wait;transform:none}
+.demo-status{min-height:20px;margin:0;font-size:13px;color:#8ce9ff}
+.demo-status.error{color:#ffb4a6}
+.demo-done{text-align:left}.demo-done h2{font-size:30px;margin:18px 0 10px}.demo-done p{color:#c4d6e6;line-height:1.8}
+@media(max-width:900px){.demo-layout{grid-template-columns:1fr;gap:36px}.demo-main{padding:40px 0 70px}}
+@media(max-width:560px){.demo-grid{grid-template-columns:1fr}.demo-card{padding:24px 18px}.demo-back{font-size:12px}}
