@@ -118,3 +118,29 @@ def test_boru_endpoint_disabled_without_key_and_requires_bearer(monkeypatch, env
     assert http.get('/api/demo/boru', headers={'Authorization': 'Bearer ' + 'x' * 40}).status_code == 401
     ok = http.get('/api/demo/boru', headers={'Authorization': 'Bearer ' + 'b' * 40})
     assert ok.status_code == 200 and calls[-1][0] == 'demo_boru_list'
+
+
+def test_product_pages_link_to_demo_form_with_valid_product_preselection():
+    """Kurumsal ürün sayfaları (PR #99) ile Demo Talep Et modülü (PR #98) birlikte çalışır."""
+    import pathlib
+    import re
+    from urllib.parse import parse_qs, urlsplit
+    from control import demo
+    root = pathlib.Path(__file__).resolve().parents[1] / 'frontend/corporate'
+    for page, key in (('detay/project-ik.html', 'hr_flow'), ('detay/project-egitim.html', 'education')):
+        html = (root / page).read_text(encoding='utf-8')
+        links = [l.replace('&amp;', '&') for l in re.findall(r'href="(/demo\?[^"]+)"', html)]
+        assert len(links) == 2, page                                  # üst ve alt "Demo Talep Et"
+        for link in links:
+            query = parse_qs(urlsplit(link).query)
+            assert query['urun'] == [key] and key in demo.PRODUCTS
+            assert 0 < len(query['kaynak'][0]) <= 60
+        assert 'Demo Talep Et' in html
+    assert demo.PRODUCTS['hr_flow'].startswith('ERNASA HR FLOW + ATS')
+    assert demo.PRODUCTS['education'].startswith('ERNASA Eğitim Platformu')
+    script = (root / 'demo.js').read_text(encoding='utf-8')
+    assert "get('urun')" in script and 'hasOwnProperty.call(d.urunler, wanted)' in script
+    index = (root / 'index.html').read_text(encoding='utf-8')
+    assert index.count('href="/demo?kaynak=') >= 3
+    for link in re.findall(r'href="(detay/[^"#]+)"', index):
+        assert (root / link).is_file(), link

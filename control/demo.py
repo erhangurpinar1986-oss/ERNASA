@@ -23,7 +23,7 @@ SALES_ACTIONS = ('demo_assign', 'demo_status', 'demo_anonymize')
 
 # Yalnız gerçekten sunulan / CONTROL ürün kataloğunda bulunan ürünler. Fiyat bilgisi içermez.
 PRODUCTS = {
-    'hr_flow': 'ERNASA HR FLOW — aday takip (ATS) ve yapay zekâ destekli mülakat',
+    'hr_flow': 'ERNASA HR FLOW + ATS — aday takip, yapay zekâ destekli yazılı mülakat ve İK karar desteği',
     'education': 'ERNASA Eğitim Platformu — eğitim atama, ilerleme takibi ve bilgi ölçme',
     'ozel-cozum': 'Kuruma özel yazılım veya otomasyon ihtiyacı',
 }

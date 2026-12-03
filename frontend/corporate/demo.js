@@ -25,6 +25,8 @@
       .then(function (d) {
         token = d.token; slots = d.slots || [];
         fill(productBox, 'Ürün seçin', Object.keys(d.urunler).map(function (k) { return [k, d.urunler[k]]; }));
+        var wanted = new URLSearchParams(location.search).get('urun');   // ürün sayfasından gelindiyse ön seçim
+        if (wanted && Object.prototype.hasOwnProperty.call(d.urunler, wanted)) productBox.value = wanted;
         fill(dayBox, slots.length ? 'Gün seçin' : 'Şu an uygun gün yok', slots.map(function (s) { return [s.tarih, s.gun]; }));
         if (d.turnstile_site_key) loadTurnstile(d.turnstile_site_key);
         say(slots.length ? '' : 'Önümüzdeki günlerde boş saat kalmadı. Lütfen iletisim@ernasa.com adresine yazın.', !slots.length);

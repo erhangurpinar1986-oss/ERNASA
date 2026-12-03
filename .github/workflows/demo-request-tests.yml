@@ -10,6 +10,7 @@ on:
       - 'frontend/kvkk.html'
       - 'backend/main.py'
       - 'tests/test_demo_requests_*'
+      - 'tests/test_demo_product_*'
       - '.github/workflows/demo-request-tests.yml'
   workflow_dispatch:
 jobs:
@@ -21,7 +22,8 @@ jobs:
         with:
           python-version: '3.12'
       - run: python -m pip install -r requirements.txt pytest
-      - run: python -m pytest tests/test_demo_requests_control.py tests/test_demo_requests_site.py tests/test_sales_hub.py tests/test_invite_email.py -q
+      - run: python -m pip install playwright && python -m playwright install --with-deps chromium
+      - run: python -m pytest tests/test_demo_requests_control.py tests/test_demo_requests_site.py tests/test_demo_product_pages_browser.py tests/test_site_product_claims.py tests/test_sales_hub.py tests/test_invite_email.py -q
       - name: Ana sayfa bağlantıları ve demo düğmeleri
         run: |
           python - <<'PY'
