@@ -215,9 +215,13 @@ ${jobFitAnalysis ? `
 }
 
 function showAssessmentControls(root, token, data) {
+    const info = data.assessment || {};
     const status = {
-        not_started:"Başlatılmadı",queued:"Sırada",running:"Devam ediyor",
-        failed:"Başarısız",completed:"Tamamlandı"
+        not_started:"Başlatılmadı",
+        queued: info.last_error ? "Geçici AI hatası — otomatik yeniden denenecek" : "Sırada",
+        running:"Hazırlanıyor",
+        failed:"Rapor teknik bir hata nedeniyle oluşturulamadı (adayın mülakat sonucu değildir; cevaplar kayıtlı)",
+        completed:"Tamamlandı"
     }[data.assessment_status];
     if (!status) return;
     const anchor = root.querySelector("hr");
@@ -230,8 +234,7 @@ function showAssessmentControls(root, token, data) {
     const button = document.createElement("button");
     button.type = "button";
     button.className = "primary-button";
-    button.textContent = retry ? (data.assessment_status === "failed" ?
-        "Değerlendirmeyi yeniden dene" : "Değerlendirmeyi başlat") : "Durumu güncelle";
+    button.textContent = retry ? "Raporu Yeniden Oluştur" : "Durumu güncelle";
     const feedback = document.createElement("p");
     feedback.setAttribute("role","status");
     anchor.before(button,feedback);
@@ -239,7 +242,7 @@ function showAssessmentControls(root, token, data) {
         button.disabled = true;
         try {
             if (retry) await portalJson("/api/hr/interviews/"+encodeURIComponent(token)+"/assessment",
-                {method:"POST"},"Değerlendirme başlatılamadı.");
+                {method:"POST"},"Rapor yeniden oluşturulamadı.");
             if (button.isConnected) await openInterviewReport(token);
         } catch (error) {
             feedback.textContent = error.message;

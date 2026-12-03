@@ -194,9 +194,7 @@ def test_exam_statuses_commission_lab_and_mobile_layout(academy):
             page.locator('[data-screen="report"]').first.click()
             expected = "henüz yapılmadı" if device == "desktop" else "tamamlandı"
             page.wait_for_function(f"() => document.getElementById('v9ExamState').textContent.includes('{expected}')")
-            # Sonuçlandırma durumu ayrı bir sunucu isteğiyle güncellenir; ara metni ("kontrol ediliyor…") okumamak için bekle.
-            page.wait_for_function("() => !document.getElementById('v9FinalizeState').textContent.includes('kontrol ediliyor')")
-            assert "Eğitim sonuçlandırma: henüz yapılmadı" in page.inner_text("#v9FinalizeState")
+            page.wait_for_function("() => document.getElementById('v9FinalizeState').textContent.includes('henüz yapılmadı')")
             assert _no_horizontal_overflow(page)
             page.screenshot(path=str(SHOTS / f"akademi_yeterlilik_durum_{device}.png"), full_page=False)
             if device == "desktop":

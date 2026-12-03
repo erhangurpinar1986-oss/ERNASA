@@ -76,13 +76,41 @@
                 : el("li", {text: item});
         }));
     }
-    function reportBlock(r, interviewStatus) {
+    // Rapor üretim durumu teknik bir süreçtir; "başarısız" ifadesi adaya ait bir sonuç gibi gösterilmez.
+    function reportStateText(r) {
+        if (r.assessment_status === "failed")
+            return "Rapor teknik bir hata nedeniyle oluşturulamadı. Bu, adayın mülakat sonucu değildir; " +
+                "aday mülakatı tamamladı ve cevapları kayıtlıdır. Rapor, kayıtlı cevaplardan yeniden oluşturulabilir.";
+        if (r.assessment_status === "queued" && r.assessment_technical_error)
+            return "Geçici bir AI servis hatası oluştu; rapor otomatik olarak yeniden denenecek" +
+                (r.assessment_retry_at ? " (planlanan: " + when(r.assessment_retry_at) + ")." : ".");
+        if (r.assessment_status === "running") return "Mülakat tamamlandı; AI raporu hazırlanıyor.";
+        if (r.assessment_status === "queued") return "Mülakat tamamlandı; AI raporu sırada.";
+        return "Mülakat tamamlandı; AI raporu henüz başlatılmadı.";
+    }
+    function reportBlock(r, interviewStatus, appId) {
         if (!r || !r.ready) {
             const why = !r ? "Mülakat bağlantısı oluşturulmadı."
                 : interviewStatus !== "completed" ? "Mülakat henüz tamamlanmadı (durum: " + (interviewStatus || "—") + ")."
-                : "Mülakat tamamlandı; AI raporu hazırlanıyor" + (r.assessment_status ? " (durum: " + r.assessment_status + ")." : ".");
-            return el("div", {class: "hdc-report-pending", role: "status"},
+                : reportStateText(r);
+            const box = el("div", {class: "hdc-report-pending", role: "status"},
                 el("b", {text: "AI mülakat raporu henüz hazır değil."}), el("p", {class: "hdc-muted", text: why}));
+            if (r && r.can_regenerate && appId) {
+                const feedback = el("p", {class: "hdc-muted", "aria-live": "polite"});
+                const button = el("button", {type: "button", class: "hdc-btn", onclick: async () => {
+                    button.disabled = true;
+                    try {
+                        await post("flow/decision-center/" + encodeURIComponent(appId) + "/report/regenerate", {});
+                        feedback.textContent = "Rapor yeniden oluşturma sıraya alındı. Aday tekrar mülakata alınmaz; " +
+                            "hazır olduğunda bu ekranda görünür.";
+                    } catch (error) {
+                        feedback.textContent = error.message;
+                        button.disabled = false;
+                    }
+                }}, "Raporu Yeniden Oluştur");
+                box.append(button, feedback);
+            }
+            return box;
         }
         const none = r.no_finding || "Bu alanda doğrulanmış bulgu bulunmuyor.";
         return el("section", {class: "hdc-report-block", "aria-label": "AI mülakat raporu değerlendirmesi"},
@@ -316,7 +344,7 @@
                         el("p", {text: d.interview ? (d.interview.status === "completed" ? "Mülakat tamamlandı." : "Durum: " + (LINK_STATUS[d.interview.status] || d.interview.status))
                             : "Mülakat bağlantısı oluşturulmadı."}))),
                     el("h4", {text: "AI mülakat değerlendirmesi"}),
-                    reportBlock(r, d.interview?.status),
+                    reportBlock(r, d.interview?.status, d.application?.id),
                     el("h4", {text: "Son İK kararı"}), last
                         ? el("p", {}, el("b", {text: last.label}), " · Kullanıcı #" + last.decided_by + " · " + when(last.decided_at),
                             last.reason ? el("br") : null, last.reason || null)
@@ -395,8 +423,8 @@
                 return parts;
             }
             if (id === "report") {
-                if (!r || !r.ready) return [reportBlock(r, d.interview?.status)];
-                return [reportBlock(r, d.interview?.status),
+                if (!r || !r.ready) return [reportBlock(r, d.interview?.status, d.application?.id)];
+                return [reportBlock(r, d.interview?.status, d.application?.id),
                     el("details", {class: "hdc-fullreport"}, el("summary", {text: "Tam rapor metni · " + when(r.created_at)}),
                         el("pre", {class: "hdc-report", text: r.text}))];
             }
