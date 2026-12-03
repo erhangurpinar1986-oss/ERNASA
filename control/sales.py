@@ -282,16 +282,18 @@ def _book(db, p, op, c, period, reference, amount, cost, collected_on, verified_
           commission_fx=None):
     """Shared booking + automatic commission rules (manual CONTROL entry and verified Shopier/bank payment).
 
-    Commission policy 2026-11-27 (only customers won by the representative, classification 'new'):
-    - first product subscription of a customer without any earlier collection: period 1 %25, later %5;
-      the %25 can exist once per customer (sales_first_product index + customer_has_history);
-    - package upgrade month: %2 of the positive USD basis difference (old -> new package), later %5
-      of the new basis; ambiguous cases go to CONTROL review;
-    - separate product / add-on subscriptions and re-subscriptions (any gap): %5 from the first period;
-    - existing (not won) customer: %0. Projects: manual CONTROL decision.
+    Commission policy (control.commission_policy, the single commercial source; rates are read from there):
+    - first product subscription of a won customer without any earlier collection: ACQUISITION_FIRST once per
+      customer (sales_first_product index + customer_has_history), later periods ACQUISITION_LATER;
+    - package upgrade month: UPGRADE_MONTH of the positive USD basis difference (old -> new package), later
+      periods on the new basis; ambiguous cases go to CONTROL review;
+    - separate product / add-on subscriptions and re-subscriptions (any gap): SEPARATE_PRODUCT from period 1;
+    - existing (not won) customer: EXISTING_CUSTOMER. Projects: manual CONTROL decision.
     With commission_fx (verified payments) the commission is USD-based, rounded to cents, and fixed in
-    TRY at the sale's TCMB rate; the snapshot is stored and never recalculated."""
-    sub_id, rate = None, 0
+    TRY at the sale's TCMB rate; the snapshot is stored and never recalculated.
+    Rates come only from control.commission_policy (single commercial source)."""
+    from . import commission_policy as policy
+    sub_id, rate, upgrade_month = None, 0, False
     won = c['classification'] == 'new'
     if op['kind'] != 'project':
         sub = db.execute('SELECT * FROM sales_subscriptions WHERE opportunity_id=?', (op['id'],)).fetchone()
@@ -303,13 +305,13 @@ def _book(db, p, op, c, period, reference, amount, cost, collected_on, verified_
             sub_id = uid()
             db.execute('INSERT INTO sales_subscriptions VALUES(?,?,?,?)', (sub_id, op['id'], c['id'], int(acquisition)))
             if acquisition:
-                rate = 25
+                rate = policy.ACQUISITION_FIRST
             elif not won:
-                rate = 0
+                rate = policy.EXISTING_CUSTOMER
             elif op['kind'] == 'upgrade':
-                rate = 2
+                rate, upgrade_month = policy.UPGRADE_MONTH, True
             else:
-                rate = 5
+                rate = policy.SEPARATE_PRODUCT
         else:
             sub_id = sub['id']
             if db.execute('SELECT 1 FROM sales_collections WHERE subscription_id=? AND held=1', (sub_id,)).fetchone():
@@ -317,10 +319,10 @@ def _book(db, p, op, c, period, reference, amount, cost, collected_on, verified_
             last = db.execute('SELECT MAX(period) FROM sales_collections WHERE subscription_id=?', (sub_id,)).fetchone()[0]
             if period != last+1:
                 fail('Tahsilat dönemi mükerrer veya sırasız.')
-            rate = 5 if won else 0
+            rate = policy.ACQUISITION_LATER if won else policy.EXISTING_CUSTOMER
     elif period != 1:
         fail('Tek seferlik proje dönemi 1 olmalı.', 422)
-    if rate == 2 and commission_fx is None:
+    if upgrade_month and commission_fx is None:
         fail('Paket yükseltme komisyonu yalnız doğrulanmış USD bazlı tahsilatta hesaplanır; CONTROL incelemesine alındı.')
     target = uid()
     db.execute('INSERT INTO sales_collections(id,proposal_id,subscription_id,period,reference,net_minor,cost_minor,collected_on,verified_by,reason) VALUES(?,?,?,?,?,?,?,?,?,?)',
@@ -347,7 +349,7 @@ def _book(db, p, op, c, period, reference, amount, cost, collected_on, verified_
                 fail('Komisyon matrahı tahsilattan büyük olamaz.', 422)
             usd_basis = Decimal(commission_fx['basis_usd'])
             upgrade = None
-            if rate == 2:
+            if upgrade_month:
                 old = commission_fx.get('previous_basis_usd')
                 if old is None or not commission_fx.get('previous_plan'):
                     fail('Yükseltme öncesi paket doğrulanamadı; komisyon CONTROL incelemesine alındı.')

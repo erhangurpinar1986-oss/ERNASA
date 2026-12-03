@@ -166,8 +166,13 @@ def stamp(moment=None):
 
 
 # --------------------------------------------------------------------------- müfredat (sunucu kaynağı)
-@lru_cache(maxsize=1)
 def curriculum():
+    """Güncel müfredat; CONTROL ticari politikası/kataloğu değişirse önbellek kendiliğinden yenilenir."""
+    return _curriculum(content.policy.fingerprint())
+
+
+@lru_cache(maxsize=2)
+def _curriculum(_policy_fingerprint):
     """V9 derslerini ve satış provası sorularını yayınlanan HTML'den okur (tek doğru kaynak)."""
     html = academy_audio.ACADEMY_V9_HTML.read_text(encoding="utf-8")
     marker = "const LESSONS="
@@ -188,6 +193,9 @@ def curriculum():
     exam = content.exam_questions()
     return {"lessons": by_id, "order": [lesson["id"] for lesson in lessons], "roles": roles, "phases": phases,
             "exam": exam, "exam_by_id": {q["id"]: q for q in exam}}
+
+
+curriculum.cache_clear = _curriculum.cache_clear
 
 
 def lesson_questions(module_id):

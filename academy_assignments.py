@@ -84,9 +84,9 @@ V9_MODULE_TITLES = {
     "teklif-talep": "Özel proje teklif talebi oluşturma",
     "control-teklif": "CONTROL onay, revizyon ve ret akışı",
     "onayli-teklif": "Onaylı teklifin müşteriye sunulması",
-    "komisyon-ilk": "Yeni müşteri ilk ürün aboneliği: %25 (USD)",
-    "komisyon-devam": "Devam eden ve yeniden başlayan abonelik: %5",
-    "komisyon-sifir": "Paket yükseltme: matrah farkı üzerinden %2",
+    "komisyon-ilk": "",  # başlık CONTROL komisyon politikasından üretilir
+    "komisyon-devam": "",  # başlık CONTROL komisyon politikasından üretilir
+    "komisyon-sifir": "",  # başlık CONTROL komisyon politikasından üretilir
     "komisyon-tahsil": "Tahsilat, ödeme günü ve hak ediş kontrolü",
     "satis-panel-rapor": "Satış paneli raporları ve müşteri takibi",
     "demo": "Ürün sunumu ve etkili demo",
@@ -101,6 +101,9 @@ V9_MODULE_TITLES = {
     "prova-multi": "Çok paydaşlı satış provası: CFO, BT ve İK",
     "prova-son": "Final satış provası ve İK değerlendirmesi",
 }
+# Ticari ders başlıkları CONTROL komisyon politikasından üretilir (tek ticari kaynak).
+import academy_content_v9 as _content  # noqa: E402
+V9_MODULE_TITLES.update(_content.lesson_titles())
 MODULE_TITLES.update({key: title for key, title in V9_MODULE_TITLES.items() if key not in MODULE_TITLES})
 
 PROGRAMS = {
@@ -192,11 +195,8 @@ def _actor(request: Request, write: bool = False):
     if not verify_ik_session(request.cookies.get("ernasa_ik_session", "")):
         raise HTTPException(401, "ERNASA yetkili oturumu gerekli.")
     if write:
-        origin = request.headers.get("origin", "")
-        allowed = {"https://ernasa.com", "https://www.ernasa.com"}
-        if os.getenv("ERNASA_IK_LOCAL_PREVIEW") == "1":
-            allowed.update({"http://localhost:8081","http://127.0.0.1:8081"})
-        if origin not in allowed:
+        import request_origin
+        if not request_origin.same_origin(request):
             raise HTTPException(403, "İstek kaynağı geçersiz.")
     return None, None
 
@@ -652,11 +652,8 @@ def v9_record_activity(token: str, body: TrainingActivityEvent, request: Request
     """Browser-initiated opened/start events; never count email link previews as study."""
     if body.event not in ("opened", "started"):
         raise HTTPException(422, "Bilinmeyen eğitim etkinliği.")
-    origin = request.headers.get("origin", "")
-    allowed = {"https://ernasa.com", "https://www.ernasa.com"}
-    if os.getenv("ERNASA_IK_LOCAL_PREVIEW") == "1":
-        allowed.update({"http://localhost:8081", "http://127.0.0.1:8081"})
-    if origin not in allowed:
+    import request_origin
+    if not request_origin.same_origin(request):
         raise HTTPException(403, "İstek kaynağı geçersiz.")
     assigned = assigned_modules(token)
     if assigned["program_id"] != "ernasa_v9":

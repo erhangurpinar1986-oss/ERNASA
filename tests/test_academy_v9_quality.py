@@ -26,49 +26,62 @@ def usd(value):
     return f"{Decimal(value).quantize(Decimal('0.01'), rounding=ROUND_HALF_UP):,.2f}".replace(",", "X").replace(".", ",").replace("X", ".")
 
 
-# ---------------------------------------------------------------- 1) ticari kurallar
-def test_commission_content_follows_founder_rules_and_central_catalog():
+# ---------------------------------------------------------------- 1) ticari kurallar = ERNASA CONTROL
+def test_academy_commercial_content_is_generated_from_control_policy():
+    from control import commission_policy as policy
+    from control import commission_report
     lessons = {l["id"]: l for l in academy_results.curriculum()["lessons"].values()}
     text = json.dumps([lessons[i] for i in ("komisyon-ilk", "komisyon-devam", "komisyon-sifir")], ensure_ascii=False)
-    assert "%2" not in re.sub(r"%25", "", text)  # yükseltmede %2 kuralı kaldırıldı
-    assert "Paket yükseltme ayında komisyon %0" in text
-    assert "ikinci ürünün ilk abonelik döneminde komisyon %0" in text.lower()
-    assert "WhatsApp API modülleri komisyon dışıdır" in text
-    assert "PRO" not in text and "Enterprise" in text
-    growth = next(p for p in HR_FLOW if p.name == "Growth").commission_usd
-    enterprise = next(p for p in HR_FLOW if p.name == "PRO").commission_usd
-    edu = next(p for p in EDUCATION if p.name == "Starter").monthly_usd
+    for rule in policy.POLICY_RULES[:3]:
+        assert rule in text  # CONTROL'deki tek ifade aynen kullanılır
+    assert "Enterprise" not in text and "PRO" in text  # paket adları CONTROL kataloğundaki gibi
     q = {qq["prompt"]: qq for l in lessons.values() for qq in l["questions"]}
-    first = q["Growth paketiyle başlayan yeni müşterinin ilk uygun dönem komisyonu nedir?"]
-    assert first["answers"][first["right"]] == f"{usd(growth * Decimal('0.25'))} USD"
-    upgrade = q["Starter’dan Enterprise’a yükseltme ayı komisyonu nedir?"] if "Starter’dan Enterprise’a yükseltme ayı komisyonu nedir?" in q else \
-        q["Starter’dan Enterprise’a yükselten müşterinin yükseltme ayı komisyonu nedir?"]
-    assert upgrade["answers"][upgrade["right"]].startswith("0,00 USD")
-    after = q["Aynı müşterinin yükseltmeden sonraki ilk uygun dönemi tahsil edildi. Komisyon nedir?"]
-    assert after["answers"][after["right"]] == f"{usd(enterprise * Decimal('0.05'))} USD"
-    second = q["HR FLOW müşterisine ikinci ürün olarak Eğitim Platformu Starter satıldı. İlk abonelik döneminin komisyonu nedir?"]
-    assert second["answers"][second["right"]] == "0,00 USD (%0)"
-    later = q["Aynı ikinci ürünün üçüncü uygun dönemi tahsil edildi. Komisyon nedir?"]
-    assert later["answers"][later["right"]] == f"{usd(edu * Decimal('0.05'))} USD"
+    growth, pro, business = (policy.basis_usd(n) for n in ("Growth", "PRO", "Business"))
+    edu = policy.basis_usd("Starter", "education")
+    first = q["Growth paketiyle başlayan, temsilcinin kazandırdığı yeni müşterinin ilk dönem komisyonu nedir?"]
+    assert first["answers"][first["right"]] == f"{usd(growth * Decimal(policy.ACQUISITION_FIRST) / 100)} USD"
+    upgrade = q["Starter’dan PRO’ya yükselten müşterinin yükseltme ayı komisyonu nedir?"]
+    diff, value = policy.upgrade_commission("Starter", "PRO")
+    assert upgrade["answers"][upgrade["right"]] == f"%{policy.UPGRADE_MONTH} × {usd(diff)} = {usd(value)} USD"
+    after = q["Growth’tan Business’a yükseltmeden sonraki ilk uygun dönem tahsil edildi. Komisyon nedir?"]
+    assert after["answers"][after["right"]] == f"{usd(business * Decimal(policy.UPGRADE_LATER) / 100)} USD"
+    separate = q["HR FLOW müşterisine ayrı ürün olarak Eğitim Platformu Starter satıldı. İlk tahsil edilen dönemin komisyonu nedir?"]
+    assert separate["answers"][separate["right"]].startswith(f"{usd(edu * Decimal(policy.SEPARATE_PRODUCT) / 100)} USD")
+    existing = q["Temsilcinin kazandırmadığı, sistemde zaten kayıtlı bir müşterinin tahsilatında komisyon nedir?"]
+    assert existing["answers"][existing["right"]] == f"%{policy.EXISTING_CUSTOMER}"
     catalog = content.catalog()
-    assert [p["name"] for p in catalog["hr_flow"]] == ["Starter", "Growth", "Business", "Enterprise"]
-    rates = {r["id"]: r["rate"] for r in catalog["rules"]}
-    assert rates == {"new_first": 25, "new_next": 5, "upgrade_month": 0, "upgrade_next": 5, "second_first": 0,
-                     "second_next": 5, "resubscribe": 5, "whatsapp": None, "project": None}
-    faq = " ".join(a for _, a in catalog["faq"])
-    assert "%0" in faq and "WhatsApp API modülleri hiçbir dönemde" in faq and "%2" not in faq.replace("%25", "")
-    for q in content.exam_questions():
-        if q["area"] == "ticari":
-            assert "%2 " not in q["answers"][q["right"]]
-    # Çelişkiler raporlanır; ödeme motoru bu sürümde değiştirilmez
-    assert len(content.CATALOG_CONFLICTS) >= 3
+    assert [p["name"] for p in catalog["hr_flow"]] == ["Starter", "Growth", "Business", "PRO"]
+    assert {r["id"]: r["rate"] for r in catalog["rules"]} == {r["id"]: r["rate"] for r in policy.SIMULATION}
+    assert catalog["policy_rules"] == list(policy.POLICY_RULES) and catalog["fingerprint"] == policy.fingerprint()
+    assert commission_report.POLICY_RULES == policy.POLICY_RULES and commission_report.POLICY_SHORT == policy.POLICY_SHORT
+    ticari = [x for x in content.exam_questions() if x["area"] == "ticari"]
+    gp_diff, gp = policy.upgrade_commission("Growth", "PRO")
+    assert any(x["answers"][x["right"]] == f"{usd(gp)} USD" for x in ticari)
+    # Akademi modülünde bağımsız oran/fiyat tanımı yok
+    source = open(content.__file__, encoding="utf-8").read()
+    for literal in ("99.99", "249.99", "999.99", "= 25", "= 5\n", "Enterprise", "%2 ", "rate\": 25"):
+        assert literal not in source, literal
 
 
-def test_page_on_disk_has_no_stale_commission_text():
+def test_control_change_propagates_automatically(monkeypatch):
+    """CONTROL'de bir oran değişirse Akademi içerikleri bir sonraki okumada aynı değeri gösterir."""
+    from control import commission_policy as policy
+    monkeypatch.setattr(policy, "UPGRADE_MONTH", 3)
+    lessons = academy_results.curriculum()["lessons"]
+    assert lessons["komisyon-sifir"]["title"].endswith("%3")
+    assert "%3 (yeni paketin tamamı üzerinden değil)" in " ".join(lessons["komisyon-sifir"]["learn"])
+    assert {r["id"]: r["rate"] for r in content.catalog()["rules"]}["upgrade_month"] == 3
+    from control import commission_report
+    assert "%3" in commission_report.POLICY_SHORT
+    monkeypatch.undo()
+    assert academy_results.curriculum()["lessons"]["komisyon-sifir"]["title"].endswith("%2")
+
+
+def test_page_on_disk_matches_control():
     html = open(academy_results.academy_audio.ACADEMY_V9_HTML, encoding="utf-8").read()
-    for stale in ("matrah farkı × %2", "matrah farkının %2", "ilk aydan itibaren %5", "PRO 999,99", "Starter → PRO"):
+    for stale in ("Enterprise", "projectdemo", "kâr payı (kurgusal", "İkinci ürün · ilk abonelik dönemi"):
         assert stale not in html, stale
-    assert content.render_page(html) == html  # dosya merkezi içerikle güncel (idempotent)
+    assert content.render_page(html) == html  # dosya CONTROL içeriğiyle güncel (idempotent)
 
 
 # ---------------------------------------------------------------- 2) soru bankası ve ölçme
@@ -108,7 +121,7 @@ def test_served_page_hides_answers_shuffles_per_candidate_and_uses_live_wording(
     assert "ERNASA_ADAY_AKADEMI_V9_'+(window.ERNASA_V9_CONTEXT?.storage_id" in a
     for demo, live in content.LIVE_TEXT:
         assert demo not in a and live in a
-    assert "Enterprise" in a and "const CATALOG={" in a and '"exam"' not in a
+    assert "Enterprise" not in a and "const CATALOG={" in a and '"exam"' not in a
     exam = json.loads(a.split("const EXAM=")[1].split(";\n")[0])
     assert len(exam["questions"]) == 20 and all("right" not in q for q in exam["questions"])
 
@@ -226,3 +239,19 @@ def test_progress_merge_never_lets_stale_state_overwrite_newer(academy):
     assert newer.json()["state"]["notes"]["ernasa"] == "Daha yeni düzeltilmiş yanıt"
     assert client.get(url).json()["notes_at"] == {"ernasa": 3000}
     assert client.post(url, json={"notes_at": {"yok": 1}}).status_code == 422
+
+
+def test_no_module_defines_commission_rates_outside_control_policy():
+    """Ticari oranlar yalnız control/commission_policy.py içinde tanımlanır (kod ve ekran metinleri)."""
+    import pathlib
+    import re
+    root = pathlib.Path(academy_results.__file__).resolve().parent
+    pattern = re.compile(r"%(25|5|2|0)(?![0-9])|\brate\s*=\s*(25|5|2)\b")
+    offenders = []
+    for path in list(root.glob("*.py")) + list((root / "control").glob("*.py")) + list((root / "control").glob("*.js")):
+        if path.name in ("commission_policy.py",):
+            continue
+        for number, line in enumerate(path.read_text(encoding="utf-8").splitlines(), 1):
+            if pattern.search(line) and "noqa: rate" not in line:
+                offenders.append(f"{path.name}:{number}: {line.strip()[:120]}")
+    assert offenders == []

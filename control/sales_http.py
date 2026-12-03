@@ -759,6 +759,7 @@ def content(c, db, identity, tab, ref=None):
             out += payments_section(c, db, actor, data, f, inp, options, ref)
         if section == 'catalog':
             from . import commission_report as cr
+            from . import commission_policy as policy
             prices = cr.price_rows()
             hr_rows = [
                 [r['plan'].name, cr.usd(r['plan'].monthly_usd), cr.usd(r['plan'].commission_usd), cr.usd(r['first']), cr.usd(r['later']),
@@ -769,7 +770,7 @@ def content(c, db, identity, tab, ref=None):
             education_rows = [
                 [plan.name, cr.usd(plan.monthly_usd), str(plan.capacity)] for plan in EDUCATION
             ]
-            out += c.card('ERNASA HR FLOW', '<p>ATS ve AI mülakat tek ürün; bir aday süreci bir işlem hakkıdır. Tablodaki bütün tutarlar <strong>Amerikan doları (USD)</strong> cinsindendir.</p>'+c.table(('Paket','Aylık fiyat + KDV (USD)','Komisyon matrahı (USD)','İlk dönem %25 (USD)','Sonraki dönem %5 (USD)','KDV dahil fiyat (USD)','Aylık aday','Aktif pozisyon','İK hesabı'),hr_rows))
+            out += c.card('ERNASA HR FLOW', '<p>ATS ve AI mülakat tek ürün; bir aday süreci bir işlem hakkıdır. Tablodaki bütün tutarlar <strong>Amerikan doları (USD)</strong> cinsindendir.</p>'+c.table(('Paket','Aylık fiyat + KDV (USD)','Komisyon matrahı (USD)',f'İlk dönem %{policy.ACQUISITION_FIRST} (USD)',f'Sonraki dönem %{policy.ACQUISITION_LATER} (USD)','KDV dahil fiyat (USD)','Aylık aday','Aktif pozisyon','İK hesabı'),hr_rows))
             rate = cr.current_rate()
             if rate is None:
                 out += c.card('Güncel TCMB kuru ve tahmini TL komisyon','<p role="status">Güncel TCMB USD döviz satış kuru şu an doğrulanamadı; tahmini TL karşılıkları gösterilmiyor. Sabit veya elle girilmiş kur kullanılmaz.</p>')
@@ -778,35 +779,31 @@ def content(c, db, identity, tab, ref=None):
                     f'<p>TCMB USD döviz satış (gösterge) kuru: <strong>{cr.fx(rate.value)}</strong> · Yayın tarihi: <strong>{rate.published_on:%d.%m.%Y}</strong>. '
                     'Hafta sonu ve resmî tatillerde son yayımlanan kur gösterilir.</p>'
                     '<p><strong>Aşağıdaki TL tutarlar tahminidir; kesinleşmiş hak ediş değildir.</strong> Kesin TL hak ediş, müşterinin satış işleminde uygulanan kurla tahsilat doğrulandığında oluşur.</p>'
-                    + c.table(('Paket','İlk dönem %25 (USD)','Tahmini TL','Sonraki dönem %5 (USD)','Tahmini TL'),
+                    + c.table(('Paket',f'İlk dönem %{policy.ACQUISITION_FIRST} (USD)','Tahmini TL',f'Sonraki dönem %{policy.ACQUISITION_LATER} (USD)','Tahmini TL'),
                               [[r['plan'].name, cr.usd(r['first']), cr.try_text(cr.estimate_try(r['first'], rate)),
                                 cr.usd(r['later']), cr.try_text(cr.estimate_try(r['later'], rate))] for r in prices]))
-            out += c.card('Paket yükseltme komisyonu (%2, USD)',
-                '<p>Yükseltme ayında komisyon, eski ve yeni paketin USD komisyon matrahı <strong>farkı</strong> üzerinden %2’dir; '
-                'yeni paketin tamamı üzerinden hesaplanmaz. Sonraki uygun dönemlerde yeni paketin matrahı üzerinden %5 uygulanır. '
+            out += c.card(f'Paket yükseltme komisyonu (%{policy.UPGRADE_MONTH}, USD)',
+                f'<p>Yükseltme ayında komisyon, eski ve yeni paketin USD komisyon matrahı <strong>farkı</strong> üzerinden %{policy.UPGRADE_MONTH}’dir; '
+                f'yeni paketin tamamı üzerinden hesaplanmaz. Sonraki uygun dönemlerde yeni paketin matrahı üzerinden %{policy.UPGRADE_LATER} uygulanır. '
                 'Yükseltme farkı tahsil edilmeden komisyon oluşmaz; belirsiz durumlar CONTROL incelemesine alınır.</p>'
-                + c.table(('Yükseltme','Matrah farkı (USD)','%2 komisyon (USD)'),
+                + c.table(('Yükseltme','Matrah farkı (USD)',f'%{policy.UPGRADE_MONTH} komisyon (USD)'),
                           [[f'{a} → {b}', cr.usd(d), cr.usd(u)] for a, b, d, u in cr.upgrade_examples()]))
             out += c.card('ERNASA Eğitim Platformu', '<p>Ayrı abonelik. Eğitim atama, ilerleme takibi, bilgi ölçme ve izinli sesli/görüntülü sunum. AI eğitim raporu geliştirme ve kabul testi sonrasında sunulur. '
-                          'HR FLOW kullanan müşteriye satıldığında ayrı ürün aboneliğidir: ilk aydan itibaren %5 komisyon (komisyon matrahı aylık USD fiyatıdır).</p>'+c.table(('Paket','Aylık fiyat (USD)','Aylık eğitim katılımcısı'),education_rows))
+                          f'HR FLOW kullanan müşteriye satıldığında ayrı ürün aboneliğidir: ilk aydan itibaren %{policy.SEPARATE_PRODUCT} komisyon (komisyon matrahı aylık USD fiyatıdır).</p>'+c.table(('Paket','Aylık fiyat (USD)','Aylık eğitim katılımcısı'),education_rows))
             out += c.card('Kuruma özel eğitim içeriği', c.table(('Hizmet','Konu başına (TL)'),[['Hazır dokümandan eğitim','750'],['Özgün eğitim ve sınav','1.750'],['İleri teknik / mesleki eğitim','3.500'],['Özel video / animasyon','Özel teklif']]))
             out += c.card('Fiyat koşulları','<p>Fiyatlar KDV hariçtir. Türkiye sözleşme, fatura ve tahsilatları TL ile yapılır. Sabit kur kampanyası yoktur. Güncel kur ve TL tutarı resmi teklif aşamasında CONTROL tarafından doğrulanır. Liste fiyatı resmi teklif değildir; indirim ve teklif onayı CONTROL yetkisindedir.</p>')
         if section == 'resources':
             from . import commission_report as cr
+            from . import commission_policy as policy
             out += c.card('Yetki ve komisyon rehberi',
                 '<p>Komisyon matrahı merkezi fiyat kataloğundaki USD tutardır (KDV ve fiyata dahil ödeme sistemi maliyeti hariç): '
-                'Starter $99,99 · Growth $249,99 · Business $499,99 · PRO $999,99. Eğitim Platformu için aylık USD fiyatı.</p>'
+                + c.e(policy.catalog_bases_text()) + '. Eğitim Platformu için aylık USD fiyatı.</p>'
                 '<ul>' + ''.join(f'<li>{c.e(rule)}</li>' for rule in cr.POLICY_RULES) + '</ul>'
                 f'<p><strong>{c.e(cr.EXPLANATION)}</strong></p>'
                 '<p>Resmi fiyat, indirim ve taahhüt için onaylı teklif kullanın. Ödemeler tahsilatı izleyen ayın 1–15 günlerinde, '
                 'CONTROL onayıyla yapılır. Test ödemelerinden komisyon doğmaz. Özel projede maliyet/kâr analizi ve açık CONTROL kararı gerekir.</p>')
             out += c.card('Komisyon hesaplama örnekleri', c.table(('Durum','USD hesap','Satış kuru','Kesinleşen TL'), [
-                ['Yeni müşteri, Starter, ilk ay', '$99,99 × %25 = $25,00', '50,77 TL', '1.269,25 TL'],
-                ['Aynı abonelik, sonraki ay', '$99,99 × %5 = $5,00', '50,77 TL', '253,85 TL'],
-                ['Starter → Growth yükseltme ayı', '($249,99 − $99,99) $150,00 × %2 = $3,00', '50,77 TL', '152,31 TL'],
-                ['Yükseltmeden sonraki ay (Growth)', '$249,99 × %5 = $12,50', '50,77 TL', '634,63 TL'],
-                ['HR FLOW müşterisine Eğitim Starter, ilk ay', '$75,00 × %5 = $3,75', '50,77 TL', '190,39 TL'],
-                ['İptalden 1 yıl sonra yeniden Starter', '$99,99 × %5 = $5,00', '50,77 TL', '253,85 TL'],
+                list(row) for row in policy.calculation_examples()
             ]) + '<p>Ödeme gününde kur 54 TL veya 48 TL olsa da kesinleşen TL tutarı değişmez; ERNASA sonradan oluşan kur farkından sorumlu değildir.</p>')
             out += c.card('Satış temsilcisi kullanım kılavuzu',
                 '<ol><li>Müşteriyi vergi numarası veya alan adıyla kaydedin; aynı müşteri ikinci kez kaydedilemez, sahiplik talebi CONTROL’e gider.</li>'
@@ -824,7 +821,7 @@ def content(c, db, identity, tab, ref=None):
                 'kullanılmaz; sonraki kur değişiklikleri kesinleşmiş tutarı etkilemez ve ERNASA kur farkından sorumlu değildir. Ödeme, '
                 'tahsilatı izleyen ayın 1–15 günleri arasında Türk lirası olarak yapılır. Doğrulanmamış tahsilat, test ödemesi, iade/iptal '
                 'incelemesindeki tahsilat ve WhatsApp API modülleri için hak ediş doğmaz. Oranlar Ek-1 komisyon tablosundadır: '
-                'ilk ürün aboneliği %25 ve devamı %5; paket yükseltme ayı matrah farkının %2’si, sonrası %5; ayrı ürün ve yeniden abonelik %5.</p>'
+                + c.e(policy.CONTRACT_RATES) + '</p>'
                 '<p>Tam metin: depo içinde <code>docs/sales/satis-ortakligi-sozlesmesi-sablonu.md</code>.</p>')
         if section == 'profile':
             out += c.card('Profil',f'<p>{c.e(info["name"])} · {c.e(info["email"])}</p><p>Firma: {actor.company_id}</p>')
