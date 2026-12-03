@@ -29,6 +29,7 @@ import ats_public_cv
 import ats_workflow
 import ats_upload_queue
 import ats_matching
+import demo_requests
 from contextlib import asynccontextmanager, closing, nullcontext
 import asyncio
 from control import render_gateway
@@ -224,6 +225,7 @@ app.add_middleware(SecurityHeadersMiddleware)
 app.include_router(ernasa_training.router)
 app.include_router(candidate_experience.router)
 app.include_router(academy_audio.router)
+app.include_router(demo_requests.router)
 app.include_router(academy_assignments.router)
 app.include_router(academy_video.router)
 app.include_router(academy_results.router)
