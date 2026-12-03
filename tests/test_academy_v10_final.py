@@ -271,3 +271,28 @@ def test_v9_finalize_without_v10_is_unchanged(academy, monkeypatch):
     token, ref = assign(client)
     result = client.post(f"/api/egitim/{token}/v9/sonuclandir", headers=ORIGIN, json={})
     assert result.status_code == 200 and result.json()["summary"]["missing"]   # V9: eksikler raporda gösterilir
+
+
+def test_v10_selftest_runs_every_step_with_current_rules_and_synthetic_data_only(v10, monkeypatch):
+    """Canlı öz-testin bütün adımları güncel kurallarla çalışır (ağ yok; sahte AI; yalnız sentetik veri)."""
+    import ai_providers
+    import academy_v10_selftest as selftest
+    client, fake = v10
+    contexts = []
+    monkeypatch.setattr(ai_providers, "synthetic_speech_sample",
+                        lambda text: contexts.append(ai_providers._context.get()["data_class"]) or b"RIFF" + b"\x00" * 48000)
+    monkeypatch.setattr(fake, "transcribe_recording", lambda data, media_type, filename, seconds=None: selftest.TURKISH_SENTENCE)
+    out = selftest.run(fake)
+    errors = {k: v for k, v in out.items() if k.endswith("_error")}
+    assert errors == {}, errors
+    assert contexts == ["synthetic"]
+    assert out["turkish_transcript_ok"] and out["questions_slots_ok"] and out["accusation_free"]
+    assert out["customer_replies_ok"] and out["customer_persuasion_numeric"] and out["customer_outcome"] in academy_v10.OUTCOMES
+    assert out["customer_profile_hidden"] and out["discount_flagged"] and out["compliant_answer_unflagged"]
+    assert out["lab_rule_failures"] == 4 and out["lab_source"] == "ai" and out["lab_score_capped"]
+    assert out["plan_ok"] and out["plan_bad_detected"] and out["plan_expected_revenue"] == "2997.12"
+    assert out["v10_areas"] == 11 and {"L:9", "H", "G:5", "D:2", "K"} <= set(out["v10_sources"])
+    assert out["v10_pdf_ok"]
+    source = open(selftest.__file__, encoding="utf-8").read()
+    for stale in ("90 gün", "komisyon yoktur", "personas_covered\": 6", "yükseltme ayı %0"):
+        assert stale not in source, stale
