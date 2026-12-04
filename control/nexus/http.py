@@ -18,7 +18,7 @@ from . import agents, lara, leads, llm, runtime, store, telephony, tools
 ROOT = Path(__file__).resolve().parent
 PAGES = {'/nexus': 'Genel bakış', '/nexus/lara': 'LARA ile konuş', '/nexus/gorevler': 'Görevler ve onaylar',
          '/nexus/matris': 'Görev ve yetki matrisi', '/nexus/aramalar': 'Aramalar ve müşteri adayları',
-         '/nexus/maliyet': 'Maliyet ve limitler', '/nexus/raporlar': 'Raporlar'}
+         '/nexus/maliyet': 'Modeller, maliyet ve limitler', '/nexus/raporlar': 'Raporlar'}
 ASSETS = {'/nexus/nexus.js': ('nexus.js', 'application/javascript; charset=utf-8'),
           '/nexus/nexus.css': ('nexus.css', 'text/css; charset=utf-8')}
 HOOKS = ('/nexus/hook/vapi', '/nexus/hook/bridge', '/nexus/hook/tick')
@@ -211,6 +211,16 @@ def _api(h, c, db, actor, path, post):
         store.audit(db, who, 'lara_tarayici_basla', session_id)
         sess = lara.session(db, session_id)
         return _json(h, 200, {'oturum': session_id, 'acilis': lara.opener(db, sess), 'model_hazir': llm.available(db, 'lara')})
+    if path == '/nexus/api/lara/tarayici-testi':
+        checks = {k: bool(data.get(k)) for k in ('konusma_tanima', 'turkce_ses', 'mikrofon', 'ses_calindi')}
+        voice = re.sub(r'[^\w ()\-.]', '', str(data.get('ses_adi', '')))[:80]
+        ok = all(checks.values())
+        body = ('Tarayıcı ses uyumluluğu ' + ('TAMAM' if ok else 'EKSİK') + ': ' +
+                ', '.join(f"{k}={'evet' if v else 'hayır'}" for k, v in checks.items()) + (f' · Türkçe ses: {voice}' if voice else '')
+                + ' · tarayıcı: ' + re.sub(r'[^\w /().;,-]', '', h.headers.get('User-Agent', ''))[:120])
+        runtime._persist(db, 'lara', None, tools.result('Tarayıcı ses testi (kurucu cihazı)', body, 'bilgi' if ok else 'uyari',
+                                                        {**checks, 'voice': voice}, kind='gercek_test'))
+        return _json(h, 200, {'kaydedildi': True, 'tamam': ok})
     session_id = str(data.get('oturum', ''))
     sess = lara.session(db, session_id)
     if sess['channel'] != 'tarayici' or int(sess['closed']):
@@ -410,6 +420,32 @@ def _action(h, c, db, actor, path, data):
         elif action == 'beni_ara':
             telephony.place_call(db, founder=True, config=config)
         return '/nexus/aramalar?kaydedildi=1'
+    if target == 'ai':
+        if store.settings(db)['emergency_stop']:
+            raise ValueError('Acil durdurma açıkken dış bağlantı testi yapılmaz.')
+        if action == 'baglanti':
+            import ai_providers
+            results = [ai_providers.connection_test(p) for p in ('gemini', 'groq')]
+            ok = [r for r in results if r['ok']]
+            body = ' · '.join(f"{r['provider']} / {r['model']}: {'BAŞARILI' if r['ok'] else 'BAŞARISIZ'} "
+                              f"({r.get('latency_ms', '—')} ms; {r['detail']})" for r in results)
+            runtime._persist(db, 'ada', None, tools.result('Bulut model bağlantı testi (Gemini, Groq)', body,
+                                                           'bilgi' if len(ok) == len(results) else 'uyari' if ok else 'kritik',
+                                                           {'results': results}, kind='gercek_test'))
+            store.audit(db, who, 'ai_baglanti_testi', '', body[:300])
+        elif action == 'lara_test':
+            session_id = lara.start_session(db, 'tarayici', 'kurucu', founder_verified=True)
+            started = time.perf_counter()
+            out = lara.respond(db, session_id, 'Bu bir bağlantı testidir. NEXUS ajanlarının durumunu tek cümleyle özetler misin?')
+            elapsed = int((time.perf_counter() - started) * 1000)
+            db.execute('UPDATE nexus_sessions SET closed=1 WHERE id=?', (session_id,))
+            ok = not out.get('unavailable')
+            body = (f"{'BAŞARILI' if ok else 'BAŞARISIZ'} · {elapsed} ms · model: {out.get('model', '—')} · araçlar: "
+                    f"{', '.join(a['tool'] for a in out['actions']) or 'yok'} · yanıt: {out['reply'][:300]}"
+                    + (f" · gerekçe: {out['unavailable'][:300]}" if not ok else ''))
+            runtime._persist(db, 'lara', None, tools.result('LARA gerçek model testi', body, 'bilgi' if ok else 'kritik',
+                                                            {'latency_ms': elapsed, 'actions': out['actions']}, kind='gercek_test'))
+        return '/nexus/maliyet?kaydedildi=1#modeller'
     if target == 'maliyet':
         def minor(key):
             return int(round(float(str(data.get(key, '0')).replace('.', '').replace(',', '.') or 0) * 100))
@@ -452,6 +488,17 @@ def _post(c, actor, path, fields, label, cls=''):
             f'<button>{c.e(label)}</button></form>')
 
 
+SOURCE = {'benzetim': ('Benzetim', 'status-pending'), 'gercek_test': ('Gerçek test', 'status-approved')}
+
+
+def _source(c, kind):
+    """Raporun kaynağı: benzetim (gerçek dış bağlantı yok) / gerçek test (gerçek sağlayıcıya istek)."""
+    if kind not in SOURCE:
+        return ''
+    label, css = SOURCE[kind]
+    return f'<span class="status {css} nexus-source">{label}</span>'
+
+
 def _ago(stamp):
     if not stamp:
         return '—'
@@ -478,7 +525,7 @@ def overview(h, c, db, actor, query):
     for agent in agents.ORDER:
         spec = agents.AGENTS[agent]
         value = agents.agent_settings(db, agent)
-        last = db.execute('SELECT title,body,level,stamp FROM nexus_reports WHERE agent=? ORDER BY stamp DESC LIMIT 1', (agent,)).fetchone()
+        last = db.execute('SELECT title,body,level,stamp,kind FROM nexus_reports WHERE agent=? ORDER BY stamp DESC LIMIT 1', (agent,)).fetchone()
         pending = db.execute("SELECT COUNT(*) FROM nexus_tasks WHERE agent=? AND status IN ('bekliyor','calisiyor')", (agent,)).fetchone()[0]
         done = db.execute("SELECT COUNT(*) FROM nexus_tasks WHERE agent=? AND status='tamamlandi' AND updated_at>=?",
                           (agent, store.days_ago(1))).fetchone()[0]
@@ -489,11 +536,18 @@ def overview(h, c, db, actor, query):
                              c.hidden('arac', tool), f'▶ {tool}') for tool in spec['tools'] if tool in tools.ROUTINES)
         kill = _post(c, actor, '/nexus/islem/ajan', c.hidden('ajan', agent) + c.hidden('islem', 'baslat' if value['killed'] else 'durdur'),
                      'Yeniden başlat' if value['killed'] else 'Acil durdur', '' if value['killed'] else 'danger')
-        report = (f'<p class="nexus-report"><span class="status {LEVEL[last["level"]]}">{c.e(last["level"])}</span> '
+        report = (f'<p class="nexus-report"><span class="status {LEVEL[last["level"]]}">{c.e(last["level"])}</span> {_source(c, last["kind"])} '
                   f'<strong>{c.e(last["title"])}</strong> · {_ago(last["stamp"])}<br>{c.e(last["body"][:260])}</p>'
                   if last else '<p class="nexus-report">Henüz rapor yok.</p>')
+        local = store.local_now()
+        plan = ''.join(f'<li><strong>{c.e(r["id"])}</strong>: {c.e(agents.schedule_text(r))} · sonraki '
+                       f'{agents.next_run(r, local).strftime("%d.%m %H:%M")}</li>' for r in spec['routines'])
+        duties = ''.join(f'<li>{c.e(d)}</li>' for d in spec['duties'])
         cards.append(f'<article class="card nexus-agent" id="{agent}"><header><h2>{c.e(spec["name"])}</h2>{badge}</header>'
-                     f'<p class="nexus-title">{c.e(spec["title"])}</p>{report}'
+                     f'<p class="nexus-title">{c.e(spec["title"])}</p>'
+                     f'<details><summary>Görev tanımı</summary><ul class="nexus-list">{duties}</ul></details>'
+                     f'<p class="nexus-meta">Çalışma zamanları{"" if config["running"] and state["alive"] else " (döngü kapalıyken çalışmaz)"}:</p>'
+                     f'<ul class="nexus-list nexus-plan">{plan}</ul>{report}'
                      f'<p class="nexus-meta">Bekleyen görev: {pending} · Son 24 saatte tamamlanan: {done} · Bugünkü maliyet: '
                      f'{store.money(store.spent(db, agent=agent))}</p><div class="nexus-actions">{runs}{kill}</div></article>')
     messages = db.execute('SELECT sender,recipient,body,stamp FROM nexus_messages ORDER BY stamp DESC LIMIT 15').fetchall()
@@ -519,7 +573,8 @@ def lara_screen(h, c, db, actor, query):
             f'<option value="realtime"{"" if realtime else " disabled"}>Gerçek zamanlı (OpenAI Realtime, ücretli)</option>'
             '</select></label><button type="button" id="lara-start">Görüşmeyi başlat</button>'
             '<button type="button" id="lara-mic" disabled aria-pressed="false">🎙 Konuş</button>'
-            '<button type="button" id="lara-stop" class="danger" disabled>Görüşmeyi bitir</button></div>'
+            '<button type="button" id="lara-stop" class="danger" disabled>Görüşmeyi bitir</button>'
+            '<button type="button" id="lara-check">Tarayıcı ses testi</button></div>'
             '<p id="lara-state" role="status" class="nexus-meta">Hazır.</p>'
             '<ol id="lara-log" class="nexus-log" aria-live="polite"></ol>'
             '<form id="lara-text" class="inline-form"><label>Yazarak da konuşabilirsiniz<input id="lara-input" autocomplete="off" '
@@ -610,14 +665,23 @@ def calls_screen(h, c, db, actor, query):
                 'Sabah brifingini telefonla sun</label>', 'Kurucu ayarlarını kaydet')
         + _post(c, actor, '/nexus/islem/telefon', c.hidden('islem', 'beni_ara'), 'LARA beni arasın')) + '</div>')
     calls = db.execute('SELECT c.*, l.legal_name FROM nexus_calls c LEFT JOIN nexus_leads l ON l.id=c.lead_id '
-                       'ORDER BY c.started_at DESC LIMIT 100').fetchall()
-    call_rows = [(c.e(_ago(r['started_at'])), c.e({'gelen': 'Gelen', 'giden': 'Giden', 'tarayici': 'Tarayıcı'}[r['direction']]),
-                  c.e(r['party']), c.e(r['legal_name'] or r['number_masked'] or '—'), c.e(r['provider']),
-                  c.e(CALL_STATUS.get(r['status'], r['status'])), f"{int(r['seconds']) // 60}:{int(r['seconds']) % 60:02d}",
-                  c.e(store.money(r['cost_try_minor']) + (' (tahmini)' if int(r['cost_estimated']) else '')),
-                  c.e(r['outcome'] or '—'), c.e(r['summary'][:200] or '—')) for r in calls]
+                       'ORDER BY c.started_at DESC LIMIT 200').fetchall()
+
+    def call_row(r):
+        estimated = ' (tahmini' + (', deftere işlenmedi)' if r['provider'] == 'simulation' else ')') if int(r['cost_estimated']) else ''
+        return (c.e(_ago(r['started_at'])), c.e({'gelen': 'Gelen', 'giden': 'Giden', 'tarayici': 'Tarayıcı'}[r['direction']]),
+                c.e(r['party']), c.e(r['legal_name'] or r['number_masked'] or '—'), c.e(r['provider']),
+                c.e(CALL_STATUS.get(r['status'], r['status'])), f"{int(r['seconds']) // 60}:{int(r['seconds']) % 60:02d}",
+                c.e(store.money(r['cost_try_minor']) + estimated), c.e(r['outcome'] or '—'), c.e(r['summary'][:200] or '—'))
+    real = [r for r in calls if r['provider'] != 'simulation']
+    simulated = [r for r in calls if r['provider'] == 'simulation']
+    headers = ('Başlangıç', 'Yön', 'Taraf', 'Firma/Numara', 'Sağlayıcı', 'Durum', 'Süre', 'Maliyet', 'Sonuç', 'Özet')
     totals = db.execute("SELECT COUNT(*) AS n, COALESCE(SUM(seconds),0) AS s, COALESCE(SUM(cost_try_minor),0) AS m FROM nexus_calls "
-                        "WHERE direction!='tarayici'").fetchone()
+                        "WHERE provider!='simulation'").fetchone()
+    call_cards = (c.card(f'Gerçek görüşmeler (telefon ve tarayıcı) · toplam {totals["n"]} · {int(totals["s"]) // 60} dk · '
+                         f'{store.money(totals["m"])}', c.table(headers, [call_row(r) for r in real]))
+                  + c.card(f'Benzetim görüşmeleri · {len(simulated)} (gerçek arama yapılmadı; maliyetler harcama limitine sayılmaz)',
+                           c.table(headers, [call_row(r) for r in simulated])))
     sim = ''
     if query.get('benzetim'):
         call = db.execute('SELECT * FROM nexus_calls WHERE id=?', (query['benzetim'],)).fetchone()
@@ -653,8 +717,7 @@ def calls_screen(h, c, db, actor, query):
     importer = c.form('/nexus/islem/ice-aktar', actor, '<label>NOVA veri havuzu JSON (nova-veri-havuzu-YYYYAAGG.json içeriği)'
                       '<textarea name="veri" rows="6" required></textarea></label>', 'İçe aktar')
     return (phone_card + sim
-            + c.card(f'Görüşmeler · toplam {totals["n"]} · {int(totals["s"]) // 60} dk · {store.money(totals["m"])}',
-                     c.table(('Başlangıç', 'Yön', 'Taraf', 'Firma/Numara', 'Sağlayıcı', 'Durum', 'Süre', 'Maliyet', 'Sonuç', 'Özet'), call_rows))
+            + call_cards
             + c.card('NOVA → LARA müşteri adayları', importer + f'<p class="nexus-meta">Ret listesinde {suppressions} kayıt (silinemez). '
                      'Arama koşulu: A kategorisi + kurumsal sabit hat + İYS kontrolü + ret listesinde değil + kurucu onayı.</p>'
                      + c.table(('Firma', 'Sektör/İl', 'Kat.', 'Puan', 'Telefon', 'Durum', 'Uygunluk', 'İşlem'), lead_rows)))
@@ -683,7 +746,29 @@ def cost_screen(h, c, db, actor, query):
                     'Kurucu sohbeti ve ajan raporlarında ücretsiz katman modelini kullan (kişisel veri gönderilmez)</label>' +
                     f'<label><input type="checkbox" name="realtime" value="1"{" checked" if config["realtime_approved"] else ""}> '
                     'Ücretli OpenAI Realtime sesini onaylıyorum (bütçe limitleri içinde)</label>', 'Limitleri kaydet')
-    return (c.card(f'Bugün {store.money(store.spent(db))} / {store.money(config["daily_limit_try_minor"])} · Bu ay '
+    import ai_providers
+    try:
+        ai_config = ai_providers.settings()
+        chain = ' → '.join(f"{e['provider']}/{e['model']}" for e in ai_providers._chain('dialog', ai_config))
+        last = {r['provider']: r for r in ai_providers.last_tests()}
+    except Exception as exc:
+        chain, last = f'okunamadı ({type(exc).__name__})', {}
+    key_rows = [(c.e(meta['label']), c.e(meta['env']), 'tanımlı' if ai_providers.key_configured(p) else 'yok',
+                 'ücretli' if meta['paid'] else 'ücretsiz katman',
+                 c.e(f"{last[p]['status']} · {last[p]['created_at'][:16]}" if p in last else 'test yok'))
+                for p, meta in ai_providers.PROVIDERS.items()]
+    tests = db.execute("SELECT agent,title,body,level,stamp FROM nexus_reports WHERE kind='gercek_test' ORDER BY stamp DESC LIMIT 6").fetchall()
+    test_rows = [(c.e(_ago(t['stamp'])), c.e(t['title']), f'<span class="status {LEVEL[t["level"]]}">{c.e(t["level"])}</span>',
+                  c.e(t['body'][:400])) for t in tests]
+    models = c.card('Bulut modeller (Ollama/yerel model kullanılmaz)', (
+        f'<div id="modeller"><p>Sohbet zinciri: <strong>{c.e(chain)}</strong>. Kurucu sohbetinde ücretsiz katman: '
+        f'{"açık" if config["allow_free_tier_internal"] else "kapalı"}. Müşteri görüşmelerinde ücretsiz katmana kişisel veri gönderilmez.</p>'
+        + c.table(('Sağlayıcı', 'Ortam değişkeni', 'Anahtar', 'Tür', 'Son bağlantı testi'), key_rows)
+        + '<div class="nexus-actions">'
+        + _post(c, actor, '/nexus/islem/ai', c.hidden('islem', 'baglanti'), 'Gemini ve Groq bağlantısını test et (gerçek istek)')
+        + _post(c, actor, '/nexus/islem/ai', c.hidden('islem', 'lara_test'), 'LARA\'yı gerçek modelle sına')
+        + '</div><h3>Gerçek test sonuçları</h3>' + c.table(('Zaman', 'Test', 'Sonuç', 'Ayrıntı'), test_rows) + '</div>'))
+    return models + (c.card(f'Bugün {store.money(store.spent(db))} / {store.money(config["daily_limit_try_minor"])} · Bu ay '
                    f'{store.money(store.spent(db, period="month"))} / {store.money(config["monthly_limit_try_minor"])}',
                    c.table(('Ajan', 'Bugünkü model çağrısı', 'Sınır', 'Bugün', 'Bu ay', 'Günlük bütçe'), rows))
             + c.card('Bu ay sağlayıcı bazında', c.table(('Tür', 'Sağlayıcı', 'Adet', 'TL', 'USD', 'Tahmini'), kind_rows))
@@ -698,7 +783,7 @@ def reports_screen(h, c, db, actor, query):
         params.append(agent)
     rows = db.execute(sql + ' ORDER BY stamp DESC LIMIT 60', params).fetchall()
     filters = ' · '.join(f'<a href="/nexus/raporlar?ajan={a}">{c.e(agents.name(a))}</a>' for a in agents.ORDER)
-    items = ''.join(f'<article class="nexus-report-item"><h3><span class="status {LEVEL[r["level"]]}">{c.e(r["level"])}</span> '
+    items = ''.join(f'<article class="nexus-report-item"><h3><span class="status {LEVEL[r["level"]]}">{c.e(r["level"])}</span> {_source(c, r["kind"])} '
                     f'{c.e(agents.name(r["agent"]))} · {c.e(r["title"])} <small>{_ago(r["stamp"])}</small></h3>'
                     f'<p>{c.e(r["body"]).replace(chr(10), "<br>")}</p></article>' for r in rows) or '<p>Rapor yok.</p>'
     return c.card('Raporlar', f'<p>Süz: <a href="/nexus/raporlar">Tümü</a> · {filters}</p>{items}')

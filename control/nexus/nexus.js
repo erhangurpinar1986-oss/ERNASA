@@ -163,6 +163,30 @@
     setState('Görüşme bitti. Özet kurucu hafızasına kaydedildi.');
   }
 
+  // ---------------------------------------------------------------- gerçek cihaz testi (mikrofon, tanıma, Türkçe ses)
+  async function deviceCheck() {
+    const result = { konusma_tanima: !!(window.SpeechRecognition || window.webkitSpeechRecognition), turkce_ses: false,
+                     mikrofon: false, ses_calindi: false, ses_adi: '' };
+    pickVoice();
+    result.turkce_ses = !!voice; result.ses_adi = voice ? voice.name : '';
+    try {
+      const stream = await navigator.mediaDevices.getUserMedia({ audio: true });
+      result.mikrofon = stream.getAudioTracks().length > 0; stream.getTracks().forEach((t) => t.stop());
+    } catch (_) { result.mikrofon = false; }
+    if (window.speechSynthesis) {
+      result.ses_calindi = await new Promise((resolve) => {
+        const u = new SpeechSynthesisUtterance('Merhaba, ben LARA. Sesim net duyuluyorsa test tamam.');
+        u.lang = 'tr-TR'; if (voice) u.voice = voice;
+        u.onstart = () => resolve(true); u.onerror = () => resolve(false);
+        speechSynthesis.speak(u); setTimeout(() => resolve(false), 4000);
+      });
+    }
+    const out = await api('tarayici-testi', result).catch((e) => ({ hata: e.message }));
+    add('Test', 'Konuşma tanıma: ' + (result.konusma_tanima ? 'var' : 'yok') + ' · Türkçe ses: ' + (result.ses_adi || 'yok') +
+        ' · Mikrofon: ' + (result.mikrofon ? 'izin verildi' : 'yok/izin yok') + ' · Ses çalındı: ' + (result.ses_calindi ? 'evet' : 'hayır'),
+        out.tamam ? '(kaydedildi: TAMAM)' : '(kaydedildi: EKSİK)');
+  }
+  $('lara-check').addEventListener('click', deviceCheck);
   $('lara-start').addEventListener('click', start);
   $('lara-stop').addEventListener('click', stop);
   mic.addEventListener('click', toggleMic);

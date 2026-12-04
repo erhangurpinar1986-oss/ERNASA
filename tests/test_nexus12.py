@@ -280,11 +280,15 @@ def test_queue_approval_simulated_call_demo_and_costs(env):
         done = db.execute('SELECT * FROM nexus_calls WHERE id=?', (call['id'],)).fetchone()
         assert done['status'] == 'tamamlandi' and done['seconds'] == 130 and done['cost_try_minor'] > 0
         assert done['outcome'] == 'demo'
-        costs = db.execute("SELECT provider FROM nexus_costs WHERE kind='telefon'").fetchall()
-        assert {r[0] for r in costs} == {'sip', 'simulation'}
+        # Benzetim maliyeti yalnız tahmin olarak görüşmede görünür; harcama defterine ve limitlere girmez
+        assert db.execute("SELECT COUNT(*) FROM nexus_costs WHERE kind='telefon'").fetchone()[0] == 0
+        assert done['cost_estimated'] == 1 and store.spent(db) == 0
         assert db.execute("SELECT COUNT(*) FROM nexus_turns WHERE session_id=?", (call['session_id'],)).fetchone()[0] == 0  # metin saklanmaz
     body = http(env, 'GET', '/nexus/aramalar')[2]
     assert 'Örnek Lojistik' in body and '2:10' in body and 'demo' in body
+    real, simulated = body.split('Benzetim görüşmeleri', 1)
+    assert 'Örnek Lojistik' not in real.split('Gerçek görüşmeler', 1)[1] and 'Örnek Lojistik' in simulated
+    assert 'deftere işlenmedi' in simulated
     # İkinci arama: süreç kapandı (demo) → kuyruk aramaz
     runtime.run_routine_now(env.path, 'lara', 'process_call_queue', 'test')
     with db_of(env) as db:
@@ -460,3 +464,50 @@ def test_telephony_channel_needs_kaan_preflight(env, monkeypatch):
 def test_simulation_suite_all_pass():
     report = simulation.run_suite()
     assert len(report) == 8 and all(case['ok'] for case in report), report
+
+
+
+def test_overview_shows_duties_and_schedule_for_every_agent(env):
+    body = http(env, 'GET', '/nexus')[2]
+    for spec in agents.AGENTS.values():
+        assert spec['duties'][0] in body.replace('&#x27;', "'")
+        for routine in spec['routines']:
+            assert agents.schedule_text(routine) in body
+    assert 'her gün 08:30 · sonraki 07.12 08:30' not in body  # Pzt 11:00 → brifing ertesi gün
+    assert 'daily_brief</strong>: her gün 08:30 · sonraki 08.12 08:30' in body
+    assert 'kaan' in body and 'döngü kapalıyken çalışmaz' in body
+    local = store.local_now()
+    weekly = agents.next_run({'cadence': 'weekly', 'weekday': 0, 'at': '09:00'}, local)
+    assert weekly.strftime('%d.%m %H:%M') == '14.12 09:00'
+    assert agents.next_run({'cadence': 'tick', 'every': 30}, local).strftime('%H:%M') == '11:30'
+
+
+def test_real_model_connection_tests_are_labelled_real(env, monkeypatch):
+    import ai_providers
+    monkeypatch.setattr(ai_providers, 'connection_test', lambda p: {'provider': p, 'model': 'm-' + p, 'ok': p == 'gemini',
+                                                                     'detail': 'tamam' if p == 'gemini' else 'API anahtarı tanımlı değil',
+                                                                     'latency_ms': 412})
+    assert http(env, 'POST', '/nexus/islem/ai', form={'islem': 'baglanti'})[0] == 303
+    llm.set_backend(ScriptedLLM({'durumunu': ('agent_status', {})}))
+    assert http(env, 'POST', '/nexus/islem/ai', form={'islem': 'lara_test'})[0] == 303
+    with db_of(env) as db:
+        rows = {r['title']: r for r in db.execute("SELECT * FROM nexus_reports WHERE kind='gercek_test'").fetchall()}
+        assert rows['Bulut model bağlantı testi (Gemini, Groq)']['level'] == 'uyari'
+        assert 'gemini / m-gemini: BAŞARILI (412 ms' in rows['Bulut model bağlantı testi (Gemini, Groq)']['body']
+        assert rows['LARA gerçek model testi']['body'].startswith('BAŞARILI') and 'agent_status' in rows['LARA gerçek model testi']['body']
+        assert db.execute("SELECT COUNT(*) FROM nexus_memory").fetchone()[0] == 0  # test görüşmesi hafızaya yazılmaz
+    body = http(env, 'GET', '/nexus/maliyet')[2]
+    assert 'Gerçek test sonuçları' in body and 'Ollama/yerel model kullanılmaz' in body and 'GEMINI_API_KEY' in body
+    reports = http(env, 'GET', '/nexus/raporlar')[2]
+    assert 'Gerçek test' in reports
+    runtime.run_routine_now(env.path, 'aras', 'simulation_suite', 't')
+    assert 'Benzetim</span>' in http(env, 'GET', '/nexus/raporlar?ajan=aras')[2]
+
+
+def test_browser_device_check_is_recorded_as_real_test(env):
+    status, _, body = api(env, '/nexus/api/lara/tarayici-testi', {'konusma_tanima': True, 'turkce_ses': True, 'mikrofon': True,
+                                                                  'ses_calindi': True, 'ses_adi': 'Google Türkçe <x>'})
+    assert status == 200 and json.loads(body)['tamam'] is True
+    with db_of(env) as db:
+        row = db.execute("SELECT * FROM nexus_reports WHERE kind='gercek_test'").fetchone()
+        assert 'TAMAM' in row['body'] and '<' not in row['body']

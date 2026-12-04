@@ -167,7 +167,8 @@ def finish(db, call_id, *, status, seconds, provider_cost_usd=None, summary='', 
     sip, ai_estimate = estimate_try_minor(db, seconds, config) if seconds else (0, 0)
     estimated = provider_cost_usd is None
     ai = ai_estimate if estimated else store.try_minor_from_usd(db, provider_cost_usd, config)
-    if seconds:
+    simulated = call['provider'] == 'simulation'
+    if seconds and not simulated:  # benzetim maliyeti yalnız tahmin olarak gösterilir; harcama/limit defterine girmez
         store.record_cost(db, 'lara', 'telefon', 'sip', '', Decimal(sip) / 100 / store.usd_try(db, config),
                           units=f'{seconds} sn', estimated=True, ref=call_id)
         store.record_cost(db, 'lara', 'telefon', call['provider'], '', provider_cost_usd if not estimated

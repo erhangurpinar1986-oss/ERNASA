@@ -181,6 +181,9 @@ async def forward(request, server):
         headers.update({name:request.headers[name] for name in
                         ("shopier-webhook-id","shopier-event","shopier-signature","shopier-timestamp")
                         if name in request.headers})
+    if path.startswith("/nexus/api/"):
+        # LARA ses konsolu JSON API'si: CSRF başlığı (oturum + Origin ile birlikte denetlenir) ve tarayıcı adı (ses testi).
+        headers.update({name:request.headers[name] for name in ("x-csrf-token","user-agent") if name in request.headers})
     if path.startswith("/nexus/hook/"):
         # NEXUS 12 webhook'ları kendi gizli anahtarlarıyla doğrulanır (Vapi, ERNASA SIP köprüsü, zamanlayıcı).
         headers.update({name:request.headers[name] for name in

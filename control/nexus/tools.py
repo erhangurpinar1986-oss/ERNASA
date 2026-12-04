@@ -218,7 +218,7 @@ def simulation_suite(ctx):
     failed = [c for c in report if not c['ok']]
     body = f'{len(report) - len(failed)}/{len(report)} benzetim senaryosu geçti.' + (
         ' Başarısız: ' + ', '.join(c['name'] for c in failed) if failed else '')
-    out = result('LARA güvenlik benzetimi', body, 'kritik' if failed else 'bilgi', {'cases': report})
+    out = result('LARA güvenlik benzetimi', body, 'kritik' if failed else 'bilgi', {'cases': report}, kind='benzetim')
     for case in failed:
         out['delegate'].append({'agent': 'mert', 'title': f"Benzetim başarısız: {case['name']}", 'kind': 'bulgu',
                                 'payload': {'source': 'aras', 'detail': case.get('detail', '')}})

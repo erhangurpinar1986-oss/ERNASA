@@ -260,3 +260,30 @@ def usable(db, agent, tool=None):
     if not value['active'] or value['killed']:
         return False
     return not (tool and tool in value['disabled_tools'])
+
+
+DAYS = ('Pazartesi', 'Salı', 'Çarşamba', 'Perşembe', 'Cuma', 'Cumartesi', 'Pazar')
+
+
+def schedule_text(routine):
+    if routine['cadence'] == 'tick':
+        return f"her {routine.get('every', 60)} dakikada bir"
+    if routine['cadence'] == 'daily':
+        return f"her gün {routine['at']}"
+    return f"her {DAYS[routine['weekday']]} {routine['at']}"
+
+
+def next_run(routine, local):
+    """Bir sonraki planlı çalışma (TSİ). Döngü kapalıysa yalnız plan bilgisidir."""
+    from datetime import datetime, timedelta, time as clock
+    if routine['cadence'] == 'tick':
+        minutes = int(routine.get('every', 60))
+        start = local.replace(second=0, microsecond=0)
+        return start + timedelta(minutes=minutes - (start.minute % minutes))
+    hour, minute = map(int, routine['at'].split(':'))
+    candidate = datetime.combine(local.date(), clock(hour, minute), local.tzinfo)
+    if routine['cadence'] == 'daily':
+        return candidate if candidate > local else candidate + timedelta(days=1)
+    days = (routine['weekday'] - local.weekday()) % 7
+    candidate = candidate + timedelta(days=days)
+    return candidate if candidate > local else candidate + timedelta(days=7)

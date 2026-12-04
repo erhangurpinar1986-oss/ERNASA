@@ -28,6 +28,7 @@ const synth = {
 Object.defineProperty(window, 'speechSynthesis', { value: synth, configurable: true });
 class FakeRecognition { start() { window.__rec = this; window.__recStarted = (window.__recStarted || 0) + 1; } stop() { window.__recStopped = true; } }
 window.webkitSpeechRecognition = FakeRecognition; window.SpeechRecognition = FakeRecognition;
+navigator.mediaDevices.getUserMedia = async () => ({ getAudioTracks: () => [1], getTracks: () => [{ stop() {} }] });
 window.__say = (text, isFinal) => {
   const result = [{ transcript: text }]; result.isFinal = isFinal;
   window.__rec.onresult({ resultIndex: 0, results: [result] });
@@ -61,16 +62,18 @@ def test_lara_voice_console_end_to_end(tmp_path, monkeypatch, viewport):
             errors = []
             page.on('pageerror', lambda exc: errors.append(str(exc)))
             page.goto(server.origin + '/nexus/lara')
+            page.click('#lara-check')
+            page.locator('#lara-log li:has-text("kaydedildi: TAMAM")').wait_for()
             page.click('#lara-start')
             page.wait_for_selector('#lara-log li.lara')
             assert 'LARA' in page.inner_text('#lara-log')
             assert page.get_attribute('#lara-mic', 'aria-pressed') == 'true'
-            assert page.evaluate('window.__spoken.length') == 1
+            assert page.evaluate('window.__spoken.length') == 2  # ses testi + açılış
             page.evaluate("window.__say(\"Kaan'a güvenlik raporu hazırlat\", true)")
             page.locator('#lara-log li.lara').nth(1).wait_for()
             log = page.inner_text('#lara-log')
             assert 'araçlar: assign_task' in log and 'ms' in log
-            assert page.evaluate('window.__spoken.length') == 2
+            assert page.evaluate('window.__spoken.length') == 3
             # Söz kesme: LARA konuşurken yeni iki kelime duyulursa ses anında durur
             page.locator('#lara-state:has-text("konuşuyor")').wait_for()
             before = page.evaluate('window.__cancelled')

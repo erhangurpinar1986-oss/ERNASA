@@ -82,7 +82,22 @@ Netgsm dakika ücreti (0,34–1,10 TL/dk) tüm seçeneklere eklenir. Önerim: **
 4. CONTROL › NEXUS › Aramalar: kurucu telefonu + PIN, sağlayıcı seç, **KAAN ön denetimi**, kanalı aç.
 5. Önce "LARA beni arasın" ile kendi numaranızda test; sonra politika onayı ve tek tek onaylı firmalar.
 
-## 6. Bilinen sınırlar
+## 6. Gerçek test ve benzetim ayrımı
+- **Benzetim:** telefon sağlayıcısı "Benzetim" iken yapılan aramalar CONTROL'de ayrı tabloda gösterilir; tahmini maliyetleri
+  harcama defterine ve limitlere işlenmez. Aras'ın günlük güvenlik raporu "Benzetim" etiketlidir.
+- **Gerçek test:** NEXUS › Modeller, maliyet ve limitler ekranındaki "Gemini ve Groq bağlantısını test et" ve "LARA'yı gerçek
+  modelle sına" düğmeleri gerçek sağlayıcıya sentetik istek gönderir; sonuç "Gerçek test" etiketli rapor olur.
+  NEXUS › LARA ile konuş › "Tarayıcı ses testi" kurucu cihazında mikrofon, Türkçe konuşma tanıma ve Türkçe sesi sınar ve kaydeder.
+
+## 7. Canlıya geçiş sonrası doğrulama (sırasıyla)
+1. CONTROL › NEXUS 12 açılıyor; 12 ajan kartı, görev tanımları ve çalışma zamanları görünüyor.
+2. Modeller ekranı: Gemini/Groq anahtarı "tanımlı" → "bağlantıyı test et" → iki sağlayıcı BAŞARILI.
+3. "LARA'yı gerçek modelle sına" → BAŞARILI (araç çağrısı ve yanıt süresi raporda).
+4. LARA ile konuş → "Tarayıcı ses testi" (Chrome/Edge) → TAMAM; ardından mikrofonla kısa bir görüşme.
+5. Telefon sağlayıcısı "Kapalı", gerçek zamanlı (ücretli) ses kapalı kalır. Sistem duraklatılmış başlar; ajan döngüsü için
+   `ERNASA_NEXUS_SCHEDULER=1` + "Sistemi başlat".
+
+## 8. Bilinen sınırlar
 - Gerçek telefon görüşmesi, gerçek Vapi/OpenAI Realtime/Netgsm bağlantısı yapılmadı.
 - Tarayıcı motoru Chrome/Edge konuşma tanımasını kullanır (ses tarayıcı sağlayıcısında işlenir); kurucu kullanımına uygundur.
 - KVKK metnindeki "SELİN" ifadeleri hukuki metin olduğu için değiştirilmedi (kurucu kararı gerekir).
