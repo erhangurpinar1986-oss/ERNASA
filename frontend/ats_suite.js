@@ -777,6 +777,12 @@ if (companyPortalPage) {
             if(current === fileRequest) fileWindow.scrollTop = 0;
         };
         let offset = 0, request = 0, visible = [], nameOrder = "";
+        // Toplu Aday İletişim: seçim kutuları, filtrelenenlerin tamamını seçme ve "Toplu Mesaj Gönder".
+        const bulk = window.ErnasaBulk ? window.ErnasaBulk.selection({
+            fetchFiltered: () => api("application-ids?" + new URLSearchParams({position_id:target.value,search:search.value,
+                stage:stage.value,assignee:assignee.value,classification:classification.value})),
+            onSent: () => draw()
+        }) : null;
         const draw = async () => {
             const current = ++request;
             try {
@@ -784,16 +790,18 @@ if (companyPortalPage) {
                 if (current !== request) return;
                 visible = data.applications;
                 results.replaceChildren(el("h3","Başvurular"),el("p",data.total + " başvuru"),data.total === 0
-                    ? el("p","Henüz aday bulunmuyor.",{class:"v5-empty"}) : table([action("Ad Soyad",()=>{nameOrder=nameOrder==="asc"?"desc":"asc";offset=0;draw();}),
+                    ? el("p","Henüz aday bulunmuyor.",{class:"v5-empty"}) : table([...(bulk ? [bulk.header] : []),
+                        action("Ad Soyad",()=>{nameOrder=nameOrder==="asc"?"desc":"asc";offset=0;draw();}),
                         "E-posta","Pozisyon","Kaynak","Aşama","ATS grubu","İşlem"],
-                    data.applications.map(row => [row.name,row.identity_conflict_email
+                    data.applications.map(row => [...(bulk ? [bulk.checkbox(row)] : []),row.name,row.identity_conflict_email
                         ? row.identity_conflict_email+" · İK doğrulaması gerekli" : row.email,row.position,row.source,closureLabels[row.closure] || stageLabels[row.stage],
                         (atsGroups[row.ats_classification] || "—") + (row.ats_score == null ? "" : " · " + row.ats_score),
                         action("Dosyayı aç",async () => {
                             chosenApplication = row.id;
                             await revealDetails(row.id);
                         })])));
-                const nameHeader = results.querySelector("th");
+                bulk?.setVisible(data.applications);
+                const nameHeader = [...results.querySelectorAll("th")].find(th => th.textContent === "Ad Soyad");
                 if (nameHeader) nameHeader.setAttribute("aria-sort", nameOrder === "asc" ? "ascending" :
                     nameOrder === "desc" ? "descending" : "none");
                 if (offset > 0) results.append(action("Önceki",() => {offset -= 25;draw();}));
@@ -822,7 +830,7 @@ if (companyPortalPage) {
         }));
         root.append(actions,form([field("Ad veya e-posta",search),field("Pozisyon",target),field("Aşama",stage),
                                   field("İK sorumlusu",assignee),field("ATS grubu",classification)],
-                         "Filtrele",() => {offset=0;return draw();}),flowResults,importer,results,editor);
+                         "Filtrele",() => {offset=0;return draw();}),flowResults,importer,...(bulk ? [bulk.bar] : []),results,editor);
         if (openPositions.length) editor.append(el("h3","Manuel başvuru"),form([
             field("Ad soyad",input("name","text","",{required:"",maxlength:160})),
             field("E-posta",input("email","email","",{required:"",maxlength:254})),
@@ -886,6 +894,12 @@ if (companyPortalPage) {
                 await reload();
                 notice("Aday notu kaydedildi.");
             }));
+            if (window.ErnasaBulk) {
+                // İletişim Geçmişi + tek adaya mesaj (aynı toplu gönderim altyapısı; adayın durumu değişmez).
+                const history = window.ErnasaBulk.historyCard(id);
+                root.append(action("Bu adaya mesaj gönder",() => window.ErnasaBulk.openComposer([id],{
+                    names:{[id]:row.name},onSent:() => setTimeout(()=>history.querySelector("button")?.click(),1500)})),history);
+            }
             root.append(el("h4","Belgeler"));
             const {documents: availabilityRows} = await api(appRoute(id)+"/document-availability");
             const availabilityById = new Map(availabilityRows.map(item => [item.id,item]));

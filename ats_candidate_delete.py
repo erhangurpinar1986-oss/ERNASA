@@ -34,6 +34,7 @@ CHILDREN = (
     ("flow_appointment_cancellations","application_id","application"),
     ("flow_candidate_withdrawals","application_id","application"),
     ("flow_hr_notifications","application_id","application"),
+    ("bulk_message_recipients","application_id","application"),
     ("ats_evaluations","application_id","application"),
     ("ats_notes","application_id","application"),
     ("ats_notices","application_id","application"),

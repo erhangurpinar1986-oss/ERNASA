@@ -207,7 +207,10 @@
         const filter = el("select", {class: "hdc-input", "aria-label": "Duruma göre filtrele",
             onchange: e => { state.filter = e.target.value; drawCounters(); drawList(); }});
         const listBox = el("div", {class: "hdc-list", role: "list"});
-        left.append(el("div", {class: "hdc-list-tools"}, search, filter), listBox);
+        // Toplu Aday İletişim: filtrelenen adayları seçip kişiselleştirilmiş toplu mesaj (karar/durum değişmez).
+        const bulk = window.ErnasaBulk ? window.ErnasaBulk.selection({pageLabel: "Filtrelenenlerin tümünü seç",
+            onSent: () => load(true)}) : null;
+        left.append(el("div", {class: "hdc-list-tools"}, search, filter, bulk ? bulk.bar : null), listBox);
         const live = el("div", {class: "hdc-sr", "aria-live": "polite"});
         shell.append(tools, noticesBox, el("div", {class: "hdc-grid"}, left, center, right), live);
 
@@ -279,8 +282,11 @@
         }
         function drawList() {
             const rows = (state.data?.candidates || []).filter(item => matches(item));
+            bulk?.setVisible(rows.map(item => ({id: item.application_id, name: item.name})));
             if (!rows.length) { listBox.replaceChildren(el("p", {class: "hdc-empty", role: "listitem", text: "Bu filtrede aday yok."})); return; }
-            listBox.replaceChildren(...rows.map(item => el("div", {role: "listitem"}, el("button", {type: "button",
+            listBox.replaceChildren(...rows.map(item => el("div", {role: "listitem", class: bulk ? "ebm-pick" : null},
+                bulk ? el("span", {class: "ebm-pick-box"}, bulk.checkbox({id: item.application_id, name: item.name})) : null,
+                el("button", {type: "button",
                 class: "hdc-row", "aria-current": String(item.application_id === state.selected), "data-id": item.application_id,
                 onclick: () => select(item.application_id), onkeydown: event => {
                     if (!["ArrowDown", "ArrowUp"].includes(event.key)) return;
@@ -504,6 +510,7 @@
                     notices.length ? table(["Bildirim", "Durum", "Deneme", "Son güncelleme"],
                         notices.map(n => [n.title, n.status_label, String(n.attempts), when(n.updated_at)]))
                         : el("p", {class: "hdc-muted", text: "Bu aday için bilgilendirme kaydı yok."}),
+                    window.ErnasaBulk ? window.ErnasaBulk.historyCard(d.application.id, {className: "hdc-card"}) : null,
                     reviews.length ? el("div", {class: "hdc-card"}, el("h4", {text: "İnceleme gerektiren durumlar"}), el("ul", {}, ...reviews)) : null,
                     (d.requests || []).length ? el("div", {class: "hdc-card"}, el("h4", {text: "Aday talepleri"}),
                         el("ul", {}, ...d.requests.map(r => el("li", {text: r.kind + " · " + (r.status === "open" ? "açık" : "kapalı") + " · " + when(r.created_at) + (r.message ? " · " + r.message : "")})))) : null,

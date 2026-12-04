@@ -31,6 +31,7 @@ import ats_workflow
 import ats_upload_queue
 import ats_matching
 import demo_requests
+import bulk_messages
 from contextlib import asynccontextmanager, closing, nullcontext
 import asyncio
 from control import render_gateway
@@ -146,6 +147,7 @@ async def lifespan(_app):
     hr_flow_screening.initialize_schema()
     hr_flow_decisions.initialize_schema()
     hr_flow_automation.initialize_schema()
+    bulk_messages.initialize_schema()  # Toplu aday iletişimi: yalnız ek tablolar (idempotent)
     # 02.12.2026: geçmiş aday randevu iptallerinin süreç kaydı + Kaan Sert adaylıktan çekilme (idempotent).
     import hr_flow_datafix_20261202
     datafix = await asyncio.to_thread(hr_flow_datafix_20261202.apply)
@@ -207,6 +209,7 @@ async def lifespan(_app):
             asyncio.create_task(interview_assessments.worker(generate_job_fit_analysis,stop)),
             asyncio.create_task(selin_workflow.worker(stop)),
             asyncio.create_task(hr_flow_automation.worker(stop)),
+            asyncio.create_task(bulk_messages.worker(stop)),
             asyncio.create_task(academy_results.worker(stop)),
         ]
         try:
@@ -692,6 +695,85 @@ class CandidateVerifiedEmail(BaseModel):
 def verify_ats_candidate_email(application_id: str, fields: CandidateVerifiedEmail,
                                actor: portal_access.Actor = Depends(require_ats_manager)):
     return ats.resolve_candidate_email(actor,application_id,fields.email)
+
+
+# ---- Toplu Aday İletişim Modülü: gönderim yetkisi ve firma izolasyonu sunucu tarafında doğrulanır.
+@app.get("/api/ik/ats/application-ids")
+def ats_filtered_application_ids(search: str = Query("", max_length=160), position_id: str = Query("", max_length=64),
+                                 stage: str = Query("", max_length=30), assignee: str = Query("", max_length=18),
+                                 classification: str = Query("", pattern="^(|suitable|development|review)$"),
+                                 actor: portal_access.Actor = Depends(require_ats)):
+    return bulk_messages.filtered_ids(actor, search, position_id, stage, assignee, classification)
+
+
+@app.get("/api/ik/ats/message-templates")
+def list_message_templates(actor: portal_access.Actor = Depends(require_ats)):
+    return bulk_messages.list_templates(actor)
+
+
+@app.post("/api/ik/ats/message-templates", status_code=201)
+def create_message_template(fields: bulk_messages.TemplateBody, actor: portal_access.Actor = Depends(require_ats)):
+    return bulk_messages.create_template(actor, fields)
+
+
+@app.put("/api/ik/ats/message-templates/{template_id}")
+def update_message_template(template_id: str, fields: bulk_messages.TemplateBody,
+                            actor: portal_access.Actor = Depends(require_ats)):
+    return bulk_messages.update_template(actor, template_id[:80], fields)
+
+
+@app.delete("/api/ik/ats/message-templates/{template_id}")
+def delete_message_template(template_id: str, actor: portal_access.Actor = Depends(require_ats)):
+    return bulk_messages.delete_template(actor, template_id[:80])
+
+
+@app.post("/api/ik/ats/bulk-messages/preview")
+def preview_bulk_message(fields: bulk_messages.Selection, actor: portal_access.Actor = Depends(require_ats)):
+    return bulk_messages.preview(actor, fields)
+
+
+@app.post("/api/ik/ats/bulk-messages", status_code=202)
+def send_bulk_message(fields: bulk_messages.SendRequest, actor: portal_access.Actor = Depends(require_ats)):
+    return bulk_messages.send(actor, fields)
+
+
+@app.get("/api/ik/ats/bulk-messages")
+def list_bulk_messages(actor: portal_access.Actor = Depends(require_ats)):
+    return bulk_messages.list_campaigns(actor)
+
+
+@app.get("/api/ik/ats/bulk-messages/{campaign_id}")
+def get_bulk_message(campaign_id: str, actor: portal_access.Actor = Depends(require_ats)):
+    return bulk_messages.get_campaign(actor, campaign_id[:64])
+
+
+@app.post("/api/ik/ats/bulk-messages/{campaign_id}/retry")
+def retry_bulk_message(campaign_id: str, fields: bulk_messages.RetryRequest,
+                       actor: portal_access.Actor = Depends(require_ats)):
+    return bulk_messages.retry(actor, campaign_id[:64], fields)
+
+
+@app.get("/api/ik/ats/applications/{application_id}/communications")
+def candidate_communications(application_id: str, actor: portal_access.Actor = Depends(require_ats)):
+    return bulk_messages.communication_history(actor, application_id[:64])
+
+
+@app.post("/api/webhooks/brevo/email-events", include_in_schema=False)
+async def brevo_email_events(request: Request):
+    """Brevo teslim olayları (isteğe bağlı). ERNASA_BREVO_WEBHOOK_TOKEN tanımlı değilse uç nokta kapalıdır."""
+    authorization = request.headers.get("authorization", "")
+    presented = authorization[7:] if authorization.lower().startswith("bearer ") else \
+        request.headers.get("x-ernasa-webhook-token", "")
+    if not bulk_messages.webhook_token_valid(presented):
+        raise HTTPException(404)
+    raw = await request.body()
+    if len(raw) > 256 * 1024:
+        raise HTTPException(413)
+    try:
+        payload = json.loads(raw or b"{}")
+    except ValueError:
+        raise HTTPException(400, "Geçersiz olay gövdesi.")
+    return await asyncio.to_thread(bulk_messages.apply_provider_event, payload)
 
 
 @app.post("/api/ik/ats/cv-import/preview")
