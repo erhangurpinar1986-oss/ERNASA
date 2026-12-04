@@ -226,3 +226,72 @@ def test_cost_screen_explains_each_provider(env, monkeypatch):
     monkeypatch.delenv('GROQ_API_KEY', raising=False)
     body = visible_text(http(env, 'GET', '/nexus/maliyet')[2])
     assert 'GROQ_API_KEY' in body and 'Durum ve neden' in body and 'Son hata' in body
+
+
+def test_paid_lock_zero_limits_and_real_vs_estimated_costs(env, monkeypatch):
+    """Ücretli kullanım kilidi: limit 0 TL, Realtime kapalı, ücretli modele geçilmez; gerçek/tahmini/ücretsiz ayrı gösterilir."""
+    with db_of(env) as db:
+        # Kayıtlı eski limitler korunur ama kilit açıkken etkin limit 0 TL'dir
+        store.save_setting(db, 'daily_limit_try_minor', 20000, 't')
+        store.save_setting(db, 'realtime_approved', True, 't')
+        db.commit()
+        config = store.settings(db)
+        assert config['paid_lock'] and config['daily_limit_try_minor'] == 0 and config['monthly_limit_try_minor'] == 0
+        assert config['realtime_approved'] is False and config['saved_daily_limit_try_minor'] == 20000
+        with pytest.raises(store.LimitReached, match='kilitli'):
+            store.check_budget(db, 1)
+        # Groq ücretsiz katman: 0 TL; eski Realtime tahmini (9 dk × 0,30 $ × 50,84) tahmini olarak ayrı
+        store.record_cost(db, 'ada', 'llm', 'groq', 'openai/gpt-oss-120b', store.Decimal('0.004'), units='900+300 token', paid=False)
+        store.record_cost(db, 'lara', 'realtime', 'openai', 'gpt-realtime-2.1-mini', store.Decimal('2.70'), units='533 sn',
+                          estimated=True, ref='C1')
+        db.commit()
+        assert store.spent(db, basis='gercek') == 0 and store.spent(db, basis='tahmini') == 13727
+        assert store.money_split(db) == '0,00 TL gerçek · 137,27 TL tahmini'
+    body = ' '.join(visible_text(http(env, 'GET', '/nexus/maliyet')[2]).split())
+    assert 'Kilitli · günlük 0,00 TL / aylık 0,00 TL' in body
+    assert 'Gerçek ücretli harcama Bugün 0,00 TL' in body and 'Tahmini (doğrulanmamış) Bugün 137,27 TL' in body
+    assert 'Ücretsiz katman (ücret yok)' in body and '533 sn' in body and 'Tahmini (sağlayıcıdan doğrulanmadı)' in body
+    # Realtime anahtarı verilmez; kilit yanlış onay metniyle kaldırılamaz
+    with db_of(env) as db:
+        from control.nexus import lara
+        sid = lara.start_session(db, 'tarayici', 'kurucu', founder_verified=True)
+        db.commit()
+    status, _, _ = http(env, 'POST', '/nexus/api/lara/gercek-zamanli', body={'oturum': sid},
+                        headers={'X-CSRF-Token': CSRF, 'Origin': env.origin})
+    assert status == 409
+    status, headers, _ = http(env, 'POST', '/nexus/islem/maliyet', form={'kilit_onay': 'evet', 'gunluk': '50', 'aylik': '500'})
+    with db_of(env) as db:
+        assert store.settings(db)['paid_lock'] is True
+
+
+def test_paid_provider_skipped_when_locked_and_realtime_cost_only_when_connected(env, monkeypatch):
+    import ai_providers
+    llm.set_backend(None)
+    monkeypatch.setattr(ai_providers, 'settings', lambda fresh=False: {**ai_providers.DEFAULTS, 'openai_enabled': True, 'paid_allowed': True})
+    monkeypatch.setattr(ai_providers, '_chain', lambda kind, cfg: [{'provider': 'openai', 'model': 'gpt-5-mini'}])
+    monkeypatch.setattr(ai_providers, 'eligibility', lambda *a, **k: None)
+    monkeypatch.setattr(ai_providers, '_client', lambda p: (_ for _ in ()).throw(AssertionError('ücretli sağlayıcı çağrıldı')))
+    with db_of(env) as db:
+        with pytest.raises(llm.Unavailable, match='ücretli model kilitli'):
+            llm.complete(db, 'ada', [{'role': 'user', 'content': 'test'}], data_class='internal')
+    # Realtime görüşmesi bağlanamadıysa (bagli_saniye=0) maliyet yazılmaz
+    from control.nexus import lara
+    with db_of(env) as db:
+        sid = lara.start_session(db, 'tarayici', 'kurucu', founder_verified=True)
+        db.execute("INSERT INTO nexus_calls(id,direction,channel,provider,party,status,started_at,session_id) "
+                   "VALUES('C9','gelen','tarayici','realtime','kurucu','gorusmede',?,?)", (store.epoch(), sid))
+        db.commit()
+    http(env, 'POST', '/nexus/api/lara/bitir', body={'oturum': sid, 'saniye': 533, 'bagli_saniye': 0},
+         headers={'X-CSRF-Token': CSRF, 'Origin': env.origin})
+    with db_of(env) as db:
+        assert db.execute("SELECT COUNT(*) FROM nexus_costs WHERE kind='realtime'").fetchone()[0] == 0
+
+
+def test_key_report_never_reveals_values(monkeypatch):
+    monkeypatch.delenv('GROQ_API_KEY', raising=False)
+    monkeypatch.setenv('GROQ_KEY', 'gsk_' + 'x' * 40)
+    monkeypatch.setenv('GEMINI_API_KEY', 'AIza' + 'y' * 35)
+    report = llm.key_report()
+    assert 'tanımlı değil' in report['groq']['durum'] and report['groq']['benzer'] == ['GROQ_KEY']
+    assert report['gemini']['durum'] == 'GEMINI_API_KEY tanımlı (39 karakter)'
+    assert 'xxxx' not in str(report) and 'yyyy' not in str(report)

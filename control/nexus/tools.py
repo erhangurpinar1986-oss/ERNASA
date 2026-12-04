@@ -87,9 +87,9 @@ def daily_brief(ctx):
                        (since,)).fetchall()
     for note in notes:
         lines.append(f"✉ {agents.name(note['sender'])} → LARA: {note['body'][:200]}")
-    cost_day, cost_month = store.spent(db), store.spent(db, period='month')
+    cost_day, cost_month = store.spent(db, basis='gercek'), store.spent(db, period='month', basis='gercek')
     head = (f"Günaydın. Son 24 saatte {calls['n']} görüşme ({calls['good']} olumlu), {approvals} onay bekleyen işlem, "
-            f"bugünkü harcama {store.money(cost_day)}, bu ay {store.money(cost_month)}. "
+            f"bugünkü harcama {store.money_split(db)}, bu ay {store.money_split(db, period='month')}. "
             f"Kritik bulgu: {levels['kritik']}, uyarı: {levels['uyari']}.")
     level = 'kritik' if levels['kritik'] else 'uyari' if levels['uyari'] or approvals else 'bilgi'
     if ctx.config.get('brief_by_phone'):
@@ -351,11 +351,19 @@ def cost_report(ctx):
             _rollback(db)
     level, notes = 'bilgi', []
     out = result('Maliyet raporu', '', level)
+    real_day, real_month = store.spent(db, basis='gercek'), store.spent(db, period='month', basis='gercek')
+    estimate_month = store.spent(db, period='month', basis='tahmini')
+    if config.get('paid_lock'):
+        if real_day:
+            level = 'kritik'
+            notes.append(f'ücretli kullanım kilitliyken bugün {store.money(real_day)} gerçek harcama kaydı var')
     for limit, value, label in ((daily_limit, day, 'günlük'), (monthly_limit, month_total, 'aylık')):
-        if limit and value >= limit:
+        if not limit:
+            continue
+        if value >= limit:
             level = 'kritik'
             notes.append(f'{label} limit aşıldı')
-        elif limit and value >= limit * 0.8:
+        elif value >= limit * 0.8:
             level = 'uyari' if level != 'kritik' else level
             notes.append(f'{label} limitin %80\'i kullanıldı')
     for agent, spec in agents.AGENTS.items():
@@ -364,11 +372,15 @@ def cost_report(ctx):
         if budget and used >= budget:
             notes.append(f'{spec["name"]} günlük bütçesini doldurdu')
             level = 'uyari' if level == 'bilgi' else level
-    out.update(level=level, body=(f'Bugün {store.money(day)} / {store.money(daily_limit)}; bu ay {store.money(month_total)} / '
-                                  f'{store.money(monthly_limit)}; ay sonu tahmini {store.money(projection)}. '
+    out.update(level=level, body=(f'Ücretli kullanım {"kilitli (limit 0 TL)" if config.get("paid_lock") else "açık"}. '
+                                  f'Gerçek ücretli harcama: bugün {store.money(real_day)}, bu ay {store.money(real_month)}. '
+                                  f'Tahmini (doğrulanmamış): bu ay {store.money(estimate_month)}. '
+                                  f'Limit: günlük {store.money(daily_limit)}, aylık {store.money(monthly_limit)}; '
+                                  f'ay sonu öngörüsü {store.money(projection)}. '
                                   + ('; '.join(notes) if notes else 'Limitler içinde.')
                                   + (f' Bu ay doğrulanmış tahsilat: {store.money(revenue)}.' if revenue is not None else '')),
                data={'by_agent': by_agent, 'day_minor': day, 'month_minor': month_total, 'projection_minor': projection,
+                     'real_day_minor': real_day, 'real_month_minor': real_month, 'estimate_month_minor': estimate_month,
                      'revenue_month_minor': revenue})
     if level != 'bilgi':
         out['messages'].append({'to': 'lara', 'body': 'Maliyet uyarısı: ' + '; '.join(notes)})

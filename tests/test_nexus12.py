@@ -309,7 +309,12 @@ def test_outside_call_hours_and_daily_limit(env):
         store.set_clock(lambda: MONDAY_11)
         ctx = tools.Ctx(db, env.path, 'lara')
         out = telephony.process_queue(ctx)
-        assert '0 arama' in out['body'] and 'limit' in out['body']
+        assert '1 arama' in out['body']  # benzetim ücretsizdir; ücretli limit benzetimi engellemez
+        with pytest.raises(store.LimitReached):  # gerçek sağlayıcıda limit (kilit açıkken 0 TL) aramayı engeller
+            store.check_budget(db, 1)
+        store.save_setting(db, 'paid_lock', False, 't')
+        with pytest.raises(store.LimitReached, match='Günlük'):
+            store.check_budget(db, 2)
 
 
 # --------------------------------------------------------------------------- LARA tarayıcı görüşmesi (kurucu)
@@ -451,6 +456,12 @@ def test_telephony_channel_needs_kaan_preflight(env, monkeypatch):
     monkeypatch.setenv('ERNASA_NEXUS_VAPI_API_KEY', 'k' * 40)
     monkeypatch.setenv('ERNASA_NEXUS_VAPI_PHONE_NUMBER_ID', 'phone-number-id')
     http(env, 'POST', '/nexus/islem/telefon', form={'islem': 'kurucu', 'telefon': '0532 111 22 33', 'pin': '482913', 'numara': '0850 000 00 00'})
+    http(env, 'POST', '/nexus/islem/telefon', form={'islem': 'on_denetim'})
+    with db_of(env) as db:  # ücretli kullanım kilidi açıkken (limit 0 TL) telefon kanalı ön denetimi geçemez
+        assert store.settings(db)['telephony_preflight']['passed'] is False
+    # Kurucu bilinçli kararla kilidi kaldırıp limit tanımlar
+    http(env, 'POST', '/nexus/islem/maliyet', form={'kilit_onay': 'ücretli kullanımı aç', 'gunluk': '200,00', 'aylik': '3000,00',
+                                                     'sip': '1,10', 'gunluk_arama': '5', 'arama_dakika': '6', 'ucretsiz': '1'})
     http(env, 'POST', '/nexus/islem/telefon', form={'islem': 'on_denetim'})
     with db_of(env) as db:
         preflight = store.settings(db)['telephony_preflight']

@@ -147,8 +147,9 @@ DEFAULTS = {
     'max_call_minutes': 6,
     'retry_days': 7,
     'max_attempts': 2,
-    'daily_limit_try_minor': 20000,    # 200,00 TL
-    'monthly_limit_try_minor': 300000,  # 3.000,00 TL
+    'daily_limit_try_minor': 0,        # ücretli kullanım limiti: 0 TL (kurucu kararı, 04.12.2026)
+    'monthly_limit_try_minor': 0,
+    'paid_lock': True,                 # açıkken günlük/aylık ücretli limit 0 TL, OpenAI Realtime kapalı, ücretli modele geçilmez
     'usd_try': '50.84',               # serbest piyasa satış, 01.12.2026 (kurucu günceller)
     'founder_phone': '',
     'founder_pin_hash': '',
@@ -178,6 +179,12 @@ def settings(db):
     for row in db.execute('SELECT key,value_json FROM nexus_settings').fetchall():
         if row['key'] in DEFAULTS:
             value[row['key']] = loads(row['value_json'], DEFAULTS[row['key']])
+    if value['paid_lock']:
+        # Ücretli kullanım kilidi: kayıtlı limitler ne olursa olsun etkin limit 0 TL'dir; kayıtlı değerler korunur.
+        value['saved_daily_limit_try_minor'] = value['daily_limit_try_minor']
+        value['saved_monthly_limit_try_minor'] = value['monthly_limit_try_minor']
+        value['daily_limit_try_minor'] = value['monthly_limit_try_minor'] = 0
+        value['realtime_approved'] = False
     env_name = os.getenv('ERNASA_NEXUS_TRADE_NAME', '').strip()
     if env_name:
         value['trade_name'] = env_name[:120]
@@ -237,9 +244,15 @@ def record_cost(db, agent, kind, provider, model, usd, *, units='', estimated=Fa
                 try_minor_from_usd(db, charged), 1 if paid else 0, 1 if estimated else 0, str(ref)[:80], today(), month(), epoch()))
 
 
-def spent(db, *, agent=None, kind=None, period='day'):
+def spent(db, *, agent=None, kind=None, period='day', basis='all'):
+    """TL toplamı (kuruş). basis: all (limit denetimi; tahminler dahil, temkinli) · gercek (sağlayıcı faturasına dayanan
+    ücretli kayıt) · tahmini (süreden hesaplanan, sağlayıcıdan doğrulanmamış). Ücretsiz katman kayıtları her zaman 0 TL'dir."""
     column, value = ('day', today()) if period == 'day' else ('month', month())
     sql = f'SELECT COALESCE(SUM(try_minor),0) FROM nexus_costs WHERE {column}=?'
+    if basis == 'gercek':
+        sql += ' AND paid=1 AND estimated=0'
+    elif basis == 'tahmini':
+        sql += ' AND paid=1 AND estimated=1'
     params = [value]
     if agent:
         sql += ' AND agent=?'
@@ -259,9 +272,18 @@ class LimitReached(RuntimeError):
     pass
 
 
+def money_split(db, *, agent=None, period='day'):
+    """Ekranlar için: gerçek ücretli harcama ve (varsa) ayrı gösterilen tahmini tutar."""
+    real = spent(db, agent=agent, period=period, basis='gercek')
+    estimate = spent(db, agent=agent, period=period, basis='tahmini')
+    return f'{money(real)} gerçek' + (f' · {money(estimate)} tahmini' if estimate else '')
+
+
 def check_budget(db, reserve_try_minor=0, config=None):
-    """Günlük ve aylık toplam limit (telefon + ücretli model). Aşılırsa harcama yapılmaz."""
+    """Günlük ve aylık toplam limit (telefon + ücretli model). Aşılırsa harcama yapılmaz. Kilit açıkken limit 0 TL."""
     config = config or settings(db)
+    if config.get('paid_lock'):
+        raise LimitReached('Ücretli kullanım kilitli (günlük ve aylık limit 0 TL).')
     if spent(db) + reserve_try_minor > int(config['daily_limit_try_minor']):
         raise LimitReached('Günlük harcama limitine ulaşıldı.')
     if spent(db, period='month') + reserve_try_minor > int(config['monthly_limit_try_minor']):

@@ -336,7 +336,7 @@ def dispatch(db, session_id, name, arguments):
     if name == 'call_queue_status':
         queued = db.execute("SELECT COUNT(*) FROM nexus_leads WHERE call_status='onayli'").fetchone()[0]
         today_calls = db.execute('SELECT COUNT(*) FROM nexus_calls WHERE started_at>=?', (store.days_ago(1),)).fetchone()[0]
-        return {'onayli_kuyruk': int(queued), 'son_24_saat_gorusme': int(today_calls), 'bugunku_harcama': store.money(store.spent(db)),
+        return {'onayli_kuyruk': int(queued), 'son_24_saat_gorusme': int(today_calls), 'bugunku_harcama': store.money_split(db),
                 'telefon_saglayici': config['telephony_provider'], 'arama_politikasi_onayli': config['call_policy_approved']}
     raise ToolRefused('Bilinmeyen araç.')
 

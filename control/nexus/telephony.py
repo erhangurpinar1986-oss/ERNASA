@@ -114,7 +114,8 @@ def place_call(db, *, lead=None, founder=False, config=None):
             raise TelephonyError(why)
         number, party, lead_id = lead['phone'], 'musteri', lead['id']
     sip, ai = estimate_try_minor(db, int(config['max_call_minutes']) * 60, config)
-    store.check_budget(db, sip + ai, config)
+    if config['telephony_provider'] != 'simulation':  # benzetim ücretsizdir; maliyet defterine yazılmaz
+        store.check_budget(db, sip + ai, config)
     call_id = store.uid()
     session_id = lara.start_session(db, 'telefon', party, lead_id=lead_id, call_id=call_id)
     db.execute('INSERT INTO nexus_calls(id,direction,channel,provider,party,lead_id,number_masked,number_hash,status,started_at,'

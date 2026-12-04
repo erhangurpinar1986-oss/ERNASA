@@ -344,6 +344,12 @@ def start_scheduler(target, interval=60):
         return False
     stop = threading.Event()
 
+    try:  # açılışta anahtar teşhisi (yalnız ad ve durum; değer yazılmaz)
+        for provider, info in llm.key_report().items():
+            print(f"NEXUS_KEYS provider={provider} state={info['durum']} similar={','.join(info['benzer']) or '-'}", flush=True)
+    except Exception as exc:
+        print(f'NEXUS_KEYS error={type(exc).__name__}', flush=True)
+
     def loop():
         wait = 5
         while not stop.wait(wait):

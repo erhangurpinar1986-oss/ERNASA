@@ -253,12 +253,15 @@ def _api(h, c, db, actor, path, post):
         return _json(h, 200, _realtime_secret(db, sess))
     if path == '/nexus/api/lara/bitir':
         seconds = max(0, min(int(data.get('saniye') or 0), 7200))
+        # Ücretli süre: yalnız OpenAI ses kanalının gerçekten açık kaldığı süre (tarayıcı bildirir). Bağlantı reddedildiyse
+        # (ör. 429 kredi yok) ya da görüşme ücretsiz tarayıcı motoruyla sürdüyse maliyet yazılmaz.
+        connected = max(0, min(int(data.get('bagli_saniye') or 0), seconds))
         call = db.execute('SELECT * FROM nexus_calls WHERE session_id=?', (session_id,)).fetchone()
         if call and not call['ended_at']:
-            if call['provider'] == 'realtime' and seconds:
-                usd = store.Decimal('0.30') * max(1, -(-seconds // 60))  # gpt-realtime-mini ses dakikası üst tahmini
+            if call['provider'] == 'realtime' and connected:
+                usd = store.Decimal('0.30') * max(1, -(-connected // 60))  # gpt-realtime-mini ses dakikası üst tahmini
                 store.record_cost(db, 'lara', 'realtime', 'openai', store.settings(db)['realtime_model'], usd,
-                                  units=f'{seconds} sn', estimated=True, ref=call['id'])
+                                  units=f'{connected} sn bağlı (tahmin)', estimated=True, ref=call['id'])
             db.execute("UPDATE nexus_calls SET status='tamamlandi',ended_at=?,seconds=? WHERE id=?",
                        (store.epoch(), seconds, call['id']))
         lara.close(db, session_id)
@@ -465,6 +468,11 @@ def _action(h, c, db, actor, path, data):
     if target == 'maliyet':
         def minor(key):
             return int(round(float(str(data.get(key, '0')).replace('.', '').replace(',', '.') or 0) * 100))
+        if not _flag(data, 'kilit'):
+            typed = re.sub(r'\s+', ' ', str(data.get('kilit_onay', ''))).strip().replace('i', 'İ').replace('ı', 'I').upper()
+            if typed not in ('ÜCRETLİ KULLANIMI AÇ', 'UCRETLI KULLANIMI AC'):
+                raise ValueError('Ücretli kullanım kilidini kaldırmak için onay metni "ÜCRETLİ KULLANIMI AÇ" yazılmalı.')
+        store.save_setting(db, 'paid_lock', _flag(data, 'kilit'), who)
         store.save_setting(db, 'daily_limit_try_minor', max(0, minor('gunluk')), who)
         store.save_setting(db, 'monthly_limit_try_minor', max(0, minor('aylik')), who)
         rate = str(data.get('kur', '')).replace(',', '.')
@@ -590,6 +598,7 @@ def provider_diagnostics():
     models = {e['provider']: e['model'] for e in ai_providers._chain('dialog', config)}
     out = []
     usage = {}
+    keys = llm.key_report()
     try:
         ai_providers._ensure()
         with _closing(get_connection()) as hr:
@@ -608,6 +617,9 @@ def provider_diagnostics():
         why = ai_providers.eligibility(provider, model, 'synthetic', config)
         counts = usage.get(provider, {})
         err = last_error.get(provider)
+        env = keys.get(provider, {})
+        if not ai_providers.key_configured(provider) and env:
+            why = (why or '') + ' — ' + env['durum'] + (f"; benzer adlı değişken: {', '.join(env['benzer'])}" if env['benzer'] else '')
         out.append({'provider': provider, 'label': f"{meta['label']} · {meta['env']}", 'model': model, 'key': ai_providers.key_configured(provider),
                     'ready': why is None, 'why': why or 'Kullanılabilir', 'paid': meta['paid'],
                     'today': f"{sum(counts.values())} istek · {counts.get('ok', 0)} başarılı · {counts.get('error', 0)} hata · "
@@ -776,7 +788,7 @@ def overview(h, c, db, actor, query):
     stats = ''.join(f'<div><strong>{v}</strong><span>{k}</span></div>' for k, v in (
         ('Son 24 saatte tamamlanan görev', done_today), ('Son 24 saatte başarısız görev', failed_today),
         ('Onay bekleyen işlem', db.execute("SELECT COUNT(*) FROM nexus_approvals WHERE status='bekliyor'").fetchone()[0]),
-        ('Bugünkü harcama', store.money(store.spent(db)))))
+        ('Bugünkü harcama', store.money_split(db))))
     head = ('<section class="card nexus-system"><div class="nexus-system-row"><div><h2>Sistem durumu</h2>'
             f'<p>{system} <span class="status {loop_css}">Otomatik döngü: {c.e({"calisiyor": "çalışıyor", "duraklatildi": "çalışıyor, sistem duraklatıldı", "kapali": "çalışmıyor", "durdu": "durdu"}[health["state"]])}</span></p>'
             f'<p class="nexus-meta">{c.e(health["text"])} Son döngü: {_ago(beat.get("at")) if beat.get("at") else "hiç çalışmadı"}'
@@ -815,7 +827,7 @@ def overview(h, c, db, actor, query):
             f'<dt>Son çalışma</dt><dd>{last_text}</dd>'
             f'<dt>Sonraki çalışma</dt><dd>{next_at.strftime("%d.%m.%Y %H.%M")} · {c.e(labels.routine(next_routine["id"]))}</dd>'
             f'<dt>Son sonuç</dt><dd>{result}</dd>'
-            f'<dt>Bugün</dt><dd>{st["tasks_today"]} görev · {c.e(store.money(store.spent(db, agent=agent)))}</dd></dl>'
+            f'<dt>Bugün</dt><dd>{st["tasks_today"]} görev · {c.e(store.money_split(db, agent=agent))}</dd></dl>'
             f'<details><summary>Görev tanımı ve çalışma takvimi</summary><ul class="nexus-list">{duties}</ul>'
             f'<ul class="nexus-list nexus-plan">{plan}</ul></details>'
             f'<div class="nexus-card-actions">{talk}{run}{kill}</div></article>')
@@ -988,28 +1000,62 @@ def calls_screen(h, c, db, actor, query):
 
 def cost_screen(h, c, db, actor, query):
     config = store.settings(db)
+    locked = bool(config['paid_lock'])
     rows = []
     for agent in agents.ORDER:
         value = agents.agent_settings(db, agent)
         rows.append((c.e(agents.name(agent)), c.e(store.llm_calls_today(db, agent)), c.e(value['llm_daily_calls']),
-                     c.e(store.money(store.spent(db, agent=agent))), c.e(store.money(store.spent(db, agent=agent, period='month'))),
-                     c.e(store.money(value['budget_daily_minor']) if value['budget_daily_minor'] else '—')))
-    by_kind = db.execute('SELECT kind, provider, COUNT(*) AS n, COALESCE(SUM(try_minor),0) AS m, COALESCE(SUM(usd_micros),0) AS u, '
-                         'MAX(estimated) AS e FROM nexus_costs WHERE month=? GROUP BY kind, provider', (store.month(),)).fetchall()
+                     c.e(store.money_split(db, agent=agent)), c.e(store.money_split(db, agent=agent, period='month'))))
+    by_kind = db.execute('SELECT kind, provider, paid, estimated, COUNT(*) AS n, COALESCE(SUM(try_minor),0) AS m, '
+                         'COALESCE(SUM(usd_micros),0) AS u FROM nexus_costs WHERE month=? GROUP BY kind, provider, paid, estimated '
+                         'ORDER BY kind, provider', (store.month(),)).fetchall()
     kinds = {'llm': 'Yapay zekâ modeli', 'telefon': 'Telefon', 'realtime': 'Gerçek zamanlı ses'}
-    kind_rows = [(c.e(kinds.get(r['kind'], r['kind'])), c.e(labels.get(labels.PROVIDER, r['provider'])), c.e(r['n']), c.e(store.money(r['m'])), c.e(f"{int(r['u']) / 1e6:.4f} $"),
-                  'evet' if int(r['e']) else 'hayır') for r in by_kind]
+
+    def basis(paid, estimated):
+        return ('Ücretsiz katman (ücret yok)' if not int(paid) else 'Tahmini (sağlayıcıdan doğrulanmadı)' if int(estimated)
+                else 'Gerçek ücretli')
+    kind_rows = [(c.e(kinds.get(r['kind'], r['kind'])), c.e(labels.get(labels.PROVIDER, r['provider'])), c.e(basis(r['paid'], r['estimated'])),
+                  c.e(r['n']), c.e(store.money(r['m'])),
+                  c.e(f"{int(r['u']) / 1e6:.4f} $" + (' (ücretli olsaydı eşdeğer)' if not int(r['paid']) else '')))
+                 for r in by_kind]
+    charged = db.execute('SELECT * FROM nexus_costs WHERE month=? AND paid=1 ORDER BY stamp DESC LIMIT 50', (store.month(),)).fetchall()
+    charged_rows = [(c.e(_clock(r['stamp'])), c.e(agents.name(r['agent'])), c.e(kinds.get(r['kind'], r['kind'])),
+                     c.e(labels.get(labels.PROVIDER, r['provider'])), c.e(r['model'] or '—'), c.e(r['units'] or '—'),
+                     c.e(store.money(r['try_minor'])), c.e(f"{int(r['usd_micros']) / 1e6:.2f} $"),
+                     c.e(basis(r['paid'], r['estimated']))) for r in charged]
+    if locked:
+        unlock = ('<label>Kilidi kaldırmak için onay metni (yalnız kilit kutusunun işaretini kaldırırken)'
+                  '<input name="kilit_onay" autocomplete="off" placeholder="ÜCRETLİ KULLANIMI AÇ"></label>')
+    else:
+        unlock = '<input type="hidden" name="kilit_onay" value="ÜCRETLİ KULLANIMI AÇ">'
+    saved_day = config.get('saved_daily_limit_try_minor', config['daily_limit_try_minor'])
+    saved_month = config.get('saved_monthly_limit_try_minor', config['monthly_limit_try_minor'])
     limits = c.form('/nexus/islem/maliyet', actor,
-                    c.inp('Günlük toplam limit (TL)', 'gunluk', f"{int(config['daily_limit_try_minor']) / 100:.2f}".replace('.', ',')) +
-                    c.inp('Aylık toplam limit (TL)', 'aylik', f"{int(config['monthly_limit_try_minor']) / 100:.2f}".replace('.', ',')) +
+                    f'<label><input type="checkbox" name="kilit" value="1"{" checked" if locked else ""}> '
+                    '<strong>Ücretli kullanım kilidi</strong>: günlük ve aylık ücretli limit 0 TL, OpenAI Realtime kapalı, '
+                    'ücretsiz kota bitince ücretli modele geçilmez</label>' + unlock +
+                    c.inp('Günlük ücretli limit (TL, kilit kaldırılınca geçerli)', 'gunluk', f"{int(saved_day) / 100:.2f}".replace('.', ',')) +
+                    c.inp('Aylık ücretli limit (TL, kilit kaldırılınca geçerli)', 'aylik', f"{int(saved_month) / 100:.2f}".replace('.', ',')) +
                     c.inp('USD/TRY kuru', 'kur', config['usd_try']) +
                     c.inp('SIP dakika ücreti (TL)', 'sip', f"{int(config['sip_try_per_minute_minor']) / 100:.2f}".replace('.', ',')) +
                     c.inp('Günlük en çok müşteri araması', 'gunluk_arama', config['max_calls_per_day'], 'number') +
                     c.inp('Arama başına en çok dakika', 'arama_dakika', config['max_call_minutes'], 'number') +
                     f'<label><input type="checkbox" name="ucretsiz" value="1"{" checked" if config["allow_free_tier_internal"] else ""}> '
                     'Kurucu sohbeti ve ajan raporlarında ücretsiz katman modelini kullan (kişisel veri gönderilmez)</label>' +
-                    f'<label><input type="checkbox" name="realtime" value="1"{" checked" if config["realtime_approved"] else ""}> '
-                    'Ücretli OpenAI Realtime sesini onaylıyorum (bütçe limitleri içinde)</label>', 'Limitleri kaydet')
+                    f'<label><input type="checkbox" name="realtime" value="1"{" checked" if config["realtime_approved"] else ""}'
+                    f'{" disabled" if locked else ""}> Ücretli OpenAI Realtime sesini onaylıyorum (yalnız kilit kaldırılınca)</label>',
+                    'Limitleri kaydet')
+    summary = c.card(
+        'Harcama özeti', '<dl class="nexus-facts">'
+        f'<dt>Ücretli kullanım</dt><dd>{"Kilitli · günlük 0,00 TL / aylık 0,00 TL" if locked else "Açık · günlük " + store.money(config["daily_limit_try_minor"]) + " / aylık " + store.money(config["monthly_limit_try_minor"])}</dd>'
+        f'<dt>Gerçek ücretli harcama</dt><dd>Bugün {store.money(store.spent(db, basis="gercek"))} · bu ay '
+        f'{store.money(store.spent(db, period="month", basis="gercek"))}</dd>'
+        f'<dt>Tahmini (doğrulanmamış)</dt><dd>Bugün {store.money(store.spent(db, basis="tahmini"))} · bu ay '
+        f'{store.money(store.spent(db, period="month", basis="tahmini"))}</dd>'
+        '<dt>Ücretsiz katman</dt><dd>Gemini ve Groq ücretsiz katman çağrıları 0 TL yazılır; ücretli olsaydı eşdeğeri yalnız bilgi '
+        'amaçlı USD olarak gösterilir.</dd></dl>'
+        '<p class="nexus-meta">Tahmini tutar: OpenAI Realtime görüşmesinin süresinden hesaplanan üst tahmindir; sağlayıcı faturası '
+        'değildir. Kayıtlar silinmez. Limit denetimi temkinli olarak tahmini tutarları da sayar.</p>')
     import ai_providers
     try:
         ai_config = ai_providers.settings()
@@ -1039,10 +1085,11 @@ def cost_screen(h, c, db, actor, query):
         + _post(c, actor, '/nexus/islem/ai', c.hidden('islem', 'baglanti'), 'Gemini ve Groq bağlantısını test et (gerçek istek)')
         + _post(c, actor, '/nexus/islem/ai', c.hidden('islem', 'lara_test'), 'LARA\'yı gerçek modelle sına')
         + '</div><h3>Gerçek test sonuçları</h3>' + c.table(('Zaman', 'Test', 'Sonuç', 'Ayrıntı'), test_rows) + '</div>'))
-    return models + (c.card(f'Bugün {store.money(store.spent(db))} / {store.money(config["daily_limit_try_minor"])} · Bu ay '
-                   f'{store.money(store.spent(db, period="month"))} / {store.money(config["monthly_limit_try_minor"])}',
-                   c.table(('Ajan', 'Bugünkü model çağrısı', 'Sınır', 'Bugün', 'Bu ay', 'Günlük bütçe'), rows))
-            + c.card('Bu ay sağlayıcı bazında', c.table(('Tür', 'Sağlayıcı', 'Adet', 'TL', 'USD', 'Tahmini'), kind_rows))
+    return (summary + models
+            + c.card('Ajan bazında (gerçek · tahmini)', c.table(('Ajan', 'Bugünkü model çağrısı', 'Sınır', 'Bugün', 'Bu ay'), rows))
+            + c.card('Bu ay sağlayıcı ve tür bazında', c.table(('Tür', 'Sağlayıcı', 'Kayıt türü', 'Adet', 'TL', 'USD'), kind_rows))
+            + c.card('Bu ayki ücretli ve tahmini kayıtlar (ayrıntı)',
+                     c.table(('Zaman', 'Ajan', 'İşlem', 'Sağlayıcı', 'Model', 'Birim', 'TL', 'USD', 'Kayıt türü'), charged_rows))
             + c.card('Harcama limitleri ve oranlar', limits))
 
 
