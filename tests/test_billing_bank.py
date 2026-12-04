@@ -121,7 +121,7 @@ def test_bank_price_equals_card_price(db):
     ref = request(db, plan="Growth")
     cid = bank_start(db, ref)
     expected = quote_amounts(HR_FLOW[1], RATE.value, VAT)
-    assert gross_of(db, cid) == expected.gross_minor == 1376950  # same amounts_for() as the Shopier path
+    assert gross_of(db, cid) == expected.gross_minor == 1389546  # same amounts_for() as the Shopier path
     seen = {}
 
     def create(*, title, description, gross_minor, image_url):
@@ -174,7 +174,7 @@ def test_confirmation_activates_once_and_books_commission_on_approved_basis(db):
     assert tuple(str(x) for x in fx) == ("249.99", "25", "62.5", "42.50000000", "2026-11-25", "265625") or \
         (str(fx[2]) in ("62.5", "62.50") and fx[5] == 265625 and str(fx[4]).startswith("2026-11-25"))
     ref_row = db.execute("SELECT reference, net_minor FROM sales_collections").fetchone()
-    assert ref_row["reference"] == "bank_transfer:DEKONT-001" and ref_row["net_minor"] == 1147458
+    assert ref_row["reference"] == "bank_transfer:DEKONT-001" and ref_row["net_minor"] == 1157955
     assert bp.pending_bank_payments(db) == []
     with pytest.raises(bp.PaymentRejected):
         confirm(db, cid, "DEKONT-002", gross)  # second transfer for an already paid checkout

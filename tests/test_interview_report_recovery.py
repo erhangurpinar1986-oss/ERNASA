@@ -189,8 +189,9 @@ def test_report_timeout_and_lease_cover_long_reports(monkeypatch):
     class Client:
         class responses:
             @staticmethod
-            def create(model, input):
+            def create(model, input, store=None):
                 captured["model"] = model
+                captured["store"] = store
                 return SimpleNamespace(output_text=SYNTHETIC_REPORT)
 
         def with_options(self, **kwargs):
@@ -201,7 +202,7 @@ def test_report_timeout_and_lease_cover_long_reports(monkeypatch):
     monkeypatch.setattr(ai_service, "client", Client())
     monkeypatch.delenv("ERNASA_INTERVIEW_REPORT_TIMEOUT", raising=False)
     ai_service.generate_job_fit_analysis(cv_text="Sentetik CV", position="Satış", interview_answers="Soru 1: x")
-    assert captured["timeout"] == 240 and captured["max_retries"] == 0 and captured["model"] == "gpt-5"
+    assert captured["timeout"] == 240 and captured["max_retries"] == 0 and captured["model"] == "gpt-5" and captured["store"] is False
     assert interview_assessments.lease_seconds() > interview_assessments.report_timeout() + 30  # AI yoğunluk beklemesi dahil
     assert interview_assessments.transient(APITimeoutError()) and not interview_assessments.transient(ValueError())
     assert interview_assessments.transient(SimpleNamespace(status_code=503)) is True

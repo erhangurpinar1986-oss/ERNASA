@@ -1,7 +1,8 @@
-"""Acceptance tests for the commission policy of 2026-11-27 (SQLite, synthetic data; Shopier, bank and
-TCMB simulated). Rates: first product of a won customer %25, then %5; upgrade month %2 of the positive
-USD basis difference, then %5 of the new basis; separate products and re-subscriptions %5; never a
-second %25 for the same customer."""
+"""Acceptance tests for the commission policy EK-1 Sürüm 2 (28.11.2026; founder approval 03.12.2026) (SQLite, synthetic
+data; Shopier, bank and TCMB simulated). Rates (control.commission_policy): first product of a won customer %25, then %5;
+upgrade month %2 of the positive basis difference (no %5 that month), then %5 of the new basis; second product %5 incl.
+its first period; continuous re-subscriptions %5; no second %25 for the same customer except a genuine re-acquisition
+(founder rule 03.12.2026, tests/test_resubscription_rule.py). Booked commissions are never recalculated."""
 from datetime import date, datetime, timedelta, timezone
 from decimal import Decimal
 from pathlib import Path
@@ -32,7 +33,7 @@ def db(tmp_path, monkeypatch):
     con = app.connect(path)
     for name in ("004_billing_quotes.up.sql", "005_billing_payments.up.sql", "006_billing_test.up.sql",
                  "007_bank_transfer.up.sql", "008_payment_link_events.up.sql", "009_commission_fx.up.sql",
-                 "010_commission_policy.up.sql"):
+                 "010_commission_policy.up.sql", "011_success_bonus.up.sql"):
         con.executescript(re.sub(r"CREATE OR REPLACE TRIGGER.*?;|DO \$\$.*?END \$\$;", "", (MIG / name).read_text()
                                  .replace("ernasa_control.", "").replace("ADD COLUMN IF NOT EXISTS", "ADD COLUMN")
                                  .replace("CHECK (iban ~ '^TR[0-9]{24}$')", ""), flags=re.S))
@@ -112,8 +113,8 @@ def test_first_subscription_25_then_continuation_5(db):
 
 
 @pytest.mark.parametrize("old,new,diff,usd", [
-    ("Starter", "Growth", "150.00", "3.00"), ("Starter", "Business", "400.00", "8.00"), ("Starter", "PRO", "900.00", "18.00"),
-    ("Growth", "Business", "250.00", "5.00"), ("Growth", "PRO", "750.00", "15.00"), ("Business", "PRO", "500.00", "10.00")])
+    ("Starter", "Growth", "150.00", "3.00"), ("Starter", "Business", "400.00", "8.00"), ("Starter", "Enterprise", "900.00", "18.00"),
+    ("Growth", "Business", "250.00", "5.00"), ("Growth", "Enterprise", "750.00", "15.00"), ("Business", "Enterprise", "500.00", "10.00")])
 def test_six_upgrades_two_percent_of_basis_difference_then_five_percent_of_new_basis(db, old, new, diff, usd):
     cust = customer(db, 3)
     pay(db, proposal(db, cust), old, start=month(0))
@@ -125,7 +126,7 @@ def test_six_upgrades_two_percent_of_basis_difference_then_five_percent_of_new_b
     assert (u["from_plan"], u["to_plan"], Decimal(str(u["diff_usd"])), Decimal(str(u["commission_usd"]))) == (old, new, Decimal(diff), Decimal(usd))
     assert Decimal(str(u["new_basis_usd"])) - Decimal(str(u["old_basis_usd"])) == Decimal(diff)   # never %2 of the full new basis
     pay(db, up, new, start=month(2), when=T0 + timedelta(days=62))
-    new_basis = {"Growth": "249.99", "Business": "499.99", "PRO": "999.99"}[new]
+    new_basis = {"Growth": "249.99", "Business": "499.99", "Enterprise": "999.99"}[new]
     assert last(db)[0] == 5 and last(db)[3] == Decimal(new_basis)
 
 
@@ -144,14 +145,17 @@ def test_second_product_five_percent_first_and_later_months_hr_flow_continuation
     assert rates.count(25) == 1 and len({r[0] for r in db.execute("SELECT subscription_id FROM sales_collections")}) == 2
 
 
-@pytest.mark.parametrize("gap", [30, 60, 61, 90, 365])
-def test_resubscription_after_any_gap_is_five_percent_never_25(db, gap):
+@pytest.mark.parametrize("gap", [0, 1])
+def test_continuous_resubscription_is_five_percent_never_25(db, gap):
+    """Re-subscription without a real end (continuous coverage) stays %5. The founder rule of 03.12.2026
+    for really ended subscriptions re-won in another calendar month (%25) is in test_resubscription_rule.py."""
     cust = customer(db, 5)
     pay(db, proposal(db, cust), "Business", start=month(0))
+    end = date.fromisoformat(str(db.execute("SELECT MAX(period_end) FROM billing_periods").fetchone()[0]))
     db.execute("UPDATE billing_subscriptions SET status='cancelled'")
     db.commit()
     again = proposal(db, cust)                                  # new opportunity, new subscription number
-    pay(db, again, "Business", start=month(0) + timedelta(days=31 + gap), when=T0 + timedelta(days=31 + gap))
+    pay(db, again, "Business", start=end + timedelta(days=gap), when=T0 + timedelta(days=20))
     assert last(db)[:2] == (5, Decimal("25.00"))
     assert [r[0] for r in db.execute("SELECT rate FROM sales_commissions ORDER BY rowid")] == [25, 5]
 
@@ -228,7 +232,7 @@ def test_refund_and_cancellation_block_and_reverse_entitlement(db):
 
 def test_representative_isolation(db):
     pay(db, proposal(db, customer(db, 12)), "Starter", start=month(0))
-    pay(db, proposal(db, customer(db, 13, rep=REP_B), rep=REP_B), "PRO", start=month(0), rep=REP_B)
+    pay(db, proposal(db, customer(db, 13, rep=REP_B), rep=REP_B), "Enterprise", start=month(0), rep=REP_B)
     assert [r["customer"] for r in cr.rows(db, REP_A)] == ["Müşteri 12"]
     assert [r["customer"] for r in cr.rows(db, REP_B)] == ["Müşteri 13"]
     page = sales_http.content(app, db, (REP_A, "csrf", {"name": "D", "email": "a"}), "finance")
@@ -238,6 +242,24 @@ def test_representative_isolation(db):
 def test_upgrade_row_shows_difference_on_commission_screen(db):
     cust = customer(db, 14)
     pay(db, proposal(db, cust), "Starter", start=month(0))
-    pay(db, proposal(db, cust, "upgrade"), "PRO", start=month(1), when=T0 + timedelta(days=31))
+    pay(db, proposal(db, cust, "upgrade"), "Enterprise", start=month(1), when=T0 + timedelta(days=31))
     page = sales_http.content(app, db, (REP_A, "csrf", {"name": "D", "email": "a"}), "finance")
-    assert "%2" in page and "$18,00" in page and "Starter → PRO farkı" in page and "$900,00" in page
+    assert "%2" in page and "$18,00" in page and "Starter → Enterprise farkı" in page and "$900,00" in page
+
+
+def test_existing_commission_rows_are_never_recalculated(db):
+    """Politika değişse bile kesinleşmiş (kaydedilmiş) hak edişler aynen okunur."""
+    cust = customer(db, 15)
+    pay(db, proposal(db, cust), "Growth", start=month(0))
+    before = [tuple(r) for r in db.execute("SELECT rate, amount_minor FROM sales_commissions")]
+    from control import commission_policy
+    import importlib
+    old = commission_policy.ACQUISITION_FIRST
+    try:
+        commission_policy.ACQUISITION_FIRST = 30
+        page = sales_http.content(app, db, (FOUNDER, "csrf", {"name": "K", "email": "k"}), "finance")
+        assert [tuple(r) for r in db.execute("SELECT rate, amount_minor FROM sales_commissions")] == before == [(25, 317313)]
+        assert "3.173,13 TL" in page
+    finally:
+        commission_policy.ACQUISITION_FIRST = old
+        importlib.invalidate_caches()

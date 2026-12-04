@@ -1,3 +1,4 @@
+import logging
 import os
 
 from dotenv import load_dotenv
@@ -147,7 +148,8 @@ Bu örnekleri aynen tekrarlamak zorunda değilsin. Aynı sadelikte ve doğallık
     with ai_slot():
         response = client.responses.create(
             model="gpt-5",
-            input=prompt
+            input=prompt,
+            store=False,  # aday verisi sağlayıcıda saklanmasın (KVKK veri minimizasyonu; PR #85)
         )
 
     question = response.output_text.strip()
@@ -247,7 +249,8 @@ KURALLAR:
         response = client.with_options(timeout=int(os.getenv("ERNASA_INTERVIEW_REPORT_TIMEOUT", "240")),
                                        max_retries=0).responses.create(
             model=os.getenv("ERNASA_INTERVIEW_REPORT_MODEL", "gpt-5"),
-            input=prompt
+            input=prompt,
+            store=False,  # aday verisi sağlayıcıda saklanmasın (KVKK veri minimizasyonu; PR #85)
         )
 
     return hr_flow_report.normalize(response.output_text.strip())
@@ -262,7 +265,7 @@ def evaluate_training(prompt: str) -> str:
     """ERNASA Akademi eğitim performansı değerlendirmesi (JSON metni döndürür; doğrulama çağıran tarafta)."""
     with ai_slot():
         response = client.with_options(timeout=120, max_retries=0).responses.create(
-            model=os.getenv("ERNASA_TRAINING_EVAL_MODEL", "gpt-5"), input=prompt)
+            model=os.getenv("ERNASA_TRAINING_EVAL_MODEL", "gpt-5"), input=prompt, store=False)
     return response.output_text.strip()
 
 
@@ -273,3 +276,37 @@ def transcribe_recording(data: bytes, media_type: str, filename: str) -> str:
             model=os.getenv("ERNASA_TRANSCRIBE_MODEL", "whisper-1"),
             file=(filename, data, media_type), language="tr")
     return (getattr(response, "text", "") or "").strip()
+
+
+# --------------------------------------------------------------------------- ERNASA Akademi V10
+logger = logging.getLogger(__name__)
+
+
+def v10_dialog(prompt: str) -> str:
+    """Kişiye özel doğrulama ve AI müşteri görüşmesi için kısa, hızlı JSON üretimi (tur bazlı görüşme)."""
+    primary = os.getenv("ERNASA_V10_DIALOG_MODEL", "gpt-5-mini")
+    fallback = os.getenv("ERNASA_V10_FALLBACK_MODEL", "gpt-5")  # canlıda V9 değerlendirmesiyle doğrulanmış model
+    with ai_slot():
+        for model in dict.fromkeys((primary, fallback)):
+            options = {"model": model, "input": prompt}
+            if model.startswith("gpt-5"):
+                options["reasoning"] = {"effort": os.getenv("ERNASA_V10_REASONING", "minimal")}
+            try:
+                response = client.with_options(timeout=60, max_retries=0).responses.create(store=False, **options)
+            except Exception as exc:  # emekliye ayrılmış / erişilemeyen model → bir kez yedek model
+                status = getattr(exc, "status_code", None)
+                if model != fallback and (status in (400, 403, 404) or "model" in str(exc).lower()):
+                    logger.warning("V10 dialog model %s unavailable (%s); using fallback", model, type(exc).__name__)
+                    continue
+                raise
+            return response.output_text.strip()
+    raise RuntimeError("V10 dialog model unavailable")
+
+
+def synthesize_speech(text: str) -> bytes:
+    """Türkçe metni sese çevirir (MP3). Yalnız tarayıcıda Türkçe ses bulunmadığında ve sentetik öz-testte kullanılır."""
+    with ai_slot():
+        response = client.with_options(timeout=60, max_retries=0).audio.speech.create(
+            model=os.getenv("ERNASA_TTS_MODEL", "gpt-4o-mini-tts"), voice=os.getenv("ERNASA_TTS_VOICE", "alloy"),
+            input=text[:1500], response_format="mp3")
+    return response.read() if hasattr(response, "read") else bytes(response.content)

@@ -80,8 +80,8 @@ def run(db, o, **kw):
 
 def test_starter_quote_amounts_use_decimal_kurus(db):
     _, gross = checkout(db)
-    # Approved sale price 109.99 USD * 42.5 = 4674.575 -> 4674.58 TL net, +20% KDV 934.92 -> 5609.50
-    assert gross == 560950
+    # Approved sale price 108.98 USD * 42.5 = 4631.65 TL net, +20% KDV -> 5557.98
+    assert gross == 555798
 
 
 def test_successful_payment_activates_once_and_freezes_entitlements(db):
@@ -89,14 +89,14 @@ def test_successful_payment_activates_once_and_freezes_entitlements(db):
     assert run(db, order(gross=gross)) == "activated"
     assert run(db, order(gross=gross)) == "already_processed"
     p = db.execute("SELECT * FROM billing_periods").fetchall()
-    assert len(p) == 1 and p[0]["capacity"] == 500 and p[0]["positions"] == 10 and p[0]["hr_users"] == 3
+    assert len(p) == 1 and p[0]["capacity"] == 100 and p[0]["positions"] == 2 and p[0]["hr_users"] == 3
     assert db.execute("SELECT status FROM billing_checkouts WHERE id=?", (cid,)).fetchone()[0] == "paid"
     assert db.execute("SELECT status FROM billing_subscriptions").fetchone()[0] == "active"
     # mirrored into the entitlement tables the live portal already enforces
     assert tuple(db.execute("SELECT package,starts,ends,status FROM subscriptions").fetchone()) == (
         "HR FLOW Growth", "2026-12-01", "2026-12-31", "Aktif")
     assert tuple(db.execute("SELECT product,user_quota,operation_quota,payment FROM service_terms").fetchone()) == (
-        "ernasa-ik", 3, 500, "Ödendi")
+        "ernasa-ik", 3, 100, "Ödendi")
     assert tuple(db.execute("SELECT status,user_quota FROM ats_subscriptions").fetchone()) == ("Aktif", 3)
 
 
@@ -203,10 +203,10 @@ def test_server_side_quota_counts_each_candidate_once_and_stops_at_capacity(db):
     when = datetime(2026, 12, 2, tzinfo=timezone.utc)
     assert bp.consume(db, pid, "cand-1", when) is True
     assert bp.consume(db, pid, "cand-1", when) is False  # ATS + AI interview = one unit
-    for i in range(2, 101):
+    for i in range(2, 11):  # Starter: aylık 10 CV
         bp.consume(db, pid, f"cand-{i}", when)
     with pytest.raises(bp.PaymentRejected, match="doldu"):
-        bp.consume(db, pid, "cand-101", when)
+        bp.consume(db, pid, "cand-11", when)
     with pytest.raises(bp.PaymentRejected, match="Aktif"):
         bp.consume(db, pid, "late", datetime(2027, 1, 5, tzinfo=timezone.utc))
 

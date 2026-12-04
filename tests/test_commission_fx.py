@@ -94,15 +94,15 @@ def fx_rows(db):
 
 
 def test_usd_table_matches_the_approved_schedule():
-    expected = {"Starter": ("109.99", "99.99", "25.00", "5.00"), "Growth": ("269.99", "249.99", "62.50", "12.50"),
-                "Business": ("539.99", "499.99", "125.00", "25.00"), "PRO": ("1079.99", "999.99", "250.00", "50.00")}
+    expected = {"Starter": ("108.98", "99.99", "25.00", "5.00"), "Growth": ("272.46", "249.99", "62.50", "12.50"),
+                "Business": ("544.94", "499.99", "125.00", "25.00"), "Enterprise": ("1089.89", "999.99", "250.00", "50.00")}
     for p in HR_FLOW:
         assert (str(p.monthly_usd), str(p.commission_usd), str(commission_usd(p.commission_usd, 25)),
                 str(commission_usd(p.commission_usd, 5))) == expected[p.name]
     assert fixed_try_minor(Decimal("25.00"), Decimal("50.77")) == 126925          # spec example: 1.269,25 TL
     assert fixed_try_minor(Decimal("0.01"), Decimal("50.775")) == 51             # ROUND_HALF_UP to kuruş
     assert commission_usd(Decimal("0.10"), 25) == Decimal("0.03")                 # cents first, half up
-    assert cr.usd(Decimal("1079.99")) == "$1.079,99"
+    assert cr.usd(Decimal("1089.89")) == "$1.089,89"
 
 
 def test_spec_example_fixed_at_sale_rate_and_unchanged_when_rate_rises_or_falls(db, monkeypatch):
@@ -168,8 +168,8 @@ def test_second_product_five_percent_from_first_period(db):
 def test_shopier_and_bank_give_identical_fixed_entitlements(db):
     _, p1 = sale(db, 2)
     _, p2 = sale(db, 3, tax="2222222222")
-    order = pay_shopier(db, p1, "PRO")
-    pay_bank(db, p2, "PRO")
+    order = pay_shopier(db, p1, "Enterprise")
+    pay_bank(db, p2, "Enterprise")
     a, b = fx_rows(db)
     assert a["amount_minor"] == b["amount_minor"] == fixed_try_minor(Decimal("250.00"), Decimal("50.77")) == 1269250
     # duplicate webhook delivery: no second commission
@@ -232,9 +232,10 @@ def test_price_list_in_usd_with_current_rate_estimates(db, monkeypatch):
     monkeypatch.setattr(tcmb_rates, "fetch_latest_usd_selling_rate",
                         lambda today, max_age_days=4: tcmb_rates.ExchangeRate(Decimal("50.7700"), date(2026, 11, 27)))
     page = sales_http.content(app, db, (REP_A, "csrf", {"name": "D", "email": "a"}), "catalog")
-    for text in ("Aylık fiyat + KDV (USD)", "Komisyon matrahı (USD)", "İlk dönem %25 (USD)", "Sonraki dönem %5 (USD)",
-                 "$109,99", "$99,99", "$25,00", "$5,00", "$1.079,99", "$999,99", "$250,00", "$50,00",
-                 "Aylık aday", "Aktif pozisyon", "İK hesabı", "KDV dahil fiyat (USD)",
+    for text in ("KDV hariç satış (USD)", "Komisyon matrahı (USD)", "İlk dönem %25 (USD)", "Sonraki dönem %5 (USD)",
+                 "$108,98", "$99,99", "$25,00", "$5,00", "$1.089,89", "$999,99", "$250,00", "$50,00", "$1.307,87",
+                 "Aylık CV", "Pozisyon", "İK kullanıcısı", "KDV dahil fiyat (USD)", "%8,99 ödeme maliyeti", "KDV %20",
+                 "Enterprise", "Yükseltme ayı · matrah farkı × %2 (USD)", "$18,00",
                  "50,7700 TL", "27.11.2026", "tahminidir", "1.269,25 TL", "253,85 TL"):
         assert text in page, text
     cr._CACHE.clear()
