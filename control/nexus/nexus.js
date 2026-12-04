@@ -16,7 +16,7 @@
                    kapali: 'Mikrofon kapalı', bitti: 'Görüşme sona erdi' };
   let session = null, engine = 'browser', startedAt = 0, recognition = null, listening = false, wantListening = false;
   let speaking = false, spokenText = '', lastSpoken = '', lastSpokenAt = 0, muted = false, busy = false, queue = [];
-  let pc = null, channel = null, localStream = null, voice = null;
+  let pc = null, channel = null, localStream = null, voice = null, realtimeSince = 0, realtimeSeconds = 0;
 
   function setState(code, detail) {
     stateBox.dataset.state = code;
@@ -189,6 +189,9 @@
     localStream = await navigator.mediaDevices.getUserMedia({ audio: { echoCancellation: true, noiseSuppression: true, autoGainControl: true } });
     localStream.getTracks().forEach((t) => pc.addTrack(t, localStream));
     channel = pc.createDataChannel('oai-events');
+    // Ücretli süre yalnız OpenAI ile ses kanalı gerçekten açıldığında sayılır (bağlantı reddedilirse 0).
+    channel.onopen = () => { realtimeSince = Date.now(); };
+    channel.onclose = () => { if (realtimeSince) { realtimeSeconds += Math.round((Date.now() - realtimeSince) / 1000); realtimeSince = 0; } };
     channel.onmessage = async (msg) => {
       let event; try { event = JSON.parse(msg.data); } catch (_) { return; }
       if (event.type === 'conversation.item.input_audio_transcription.completed' && event.transcript) add('Siz', event.transcript);
@@ -256,10 +259,12 @@
     if (recognition) try { recognition.stop(); } catch (_) { /* kapalı */ }
     if (window.speechSynthesis) speechSynthesis.cancel();
     speaking = false;
+    if (realtimeSince) { realtimeSeconds += Math.round((Date.now() - realtimeSince) / 1000); realtimeSince = 0; }
     if (pc) { pc.close(); pc = null; }
     if (localStream) { localStream.getTracks().forEach((t) => t.stop()); localStream = null; }
     const current = session; session = null;
-    if (current) { await api('lara/bitir', { oturum: current, saniye: Math.round((Date.now() - startedAt) / 1000) }).catch(() => {}); }
+    const connected = realtimeSeconds; realtimeSeconds = 0;
+    if (current) { await api('lara/bitir', { oturum: current, saniye: Math.round((Date.now() - startedAt) / 1000), bagli_saniye: connected }).catch(() => {}); }
     mic.disabled = true; $('lara-stop').disabled = true; $('lara-start').disabled = false; $('lara-input').disabled = true; $('lara-send').disabled = true;
     setState('bitti', 'özet kurucu hafızasına kaydedildi');
   }

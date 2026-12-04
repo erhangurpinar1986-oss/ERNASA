@@ -118,7 +118,17 @@ Netgsm dakika ücreti (0,34–1,10 TL/dk) tüm seçeneklere eklenir. Önerim: **
 - OpenAI Realtime bağlantısı tarayıcıda reddedilirse sağlayıcının hata kodu (ör. `insufficient_quota`) Türkçe gösterilir,
   `NEXUS_CLIENT_ERROR` kaydı ve "Gerçek test" raporu oluşur; görüşme ücretsiz tarayıcı motoruyla sürer.
 
-## 10. Bilinen sınırlar
+## 10. Ücretli kullanım kilidi ve maliyet kayıtları
+- Varsayılan: **ücretli kullanım kilitli**. Günlük ve aylık ücretli limit 0 TL; OpenAI Realtime kapalı; ücretsiz kota (Gemini/Groq)
+  bitince ücretli modele geçilmez. Daha önce kaydedilmiş limitler silinmez, kilit kalkana kadar uygulanmaz.
+- Kilidi yalnız kurucu, Modeller ekranında "ÜCRETLİ KULLANIMI AÇ" onay metniyle kaldırabilir.
+- Maliyet kayıtları üç türe ayrılır: **gerçek ücretli**, **tahmini** (süreden hesaplanan, sağlayıcıdan doğrulanmamış) ve
+  **ücretsiz katman** (0 TL; ücretli olsaydı eşdeğeri yalnız bilgi amaçlı USD). Kayıtlar silinmez.
+- OpenAI Realtime maliyeti yalnız ses kanalı gerçekten açık kaldığı süre için yazılır; bağlantı reddedilirse yazılmaz.
+- Anahtar teşhisi: açılışta Render kayıtlarına `NEXUS_KEYS` satırı (yalnız değişken adı ve durumu; değer yazılmaz); model
+  kullanılamadığında `NEXUS_LLM_UNAVAILABLE` satırı.
+
+## 11. Bilinen sınırlar
 - Gerçek telefon görüşmesi, gerçek Vapi/OpenAI Realtime/Netgsm bağlantısı yapılmadı.
 - Tarayıcı motoru Chrome/Edge konuşma tanımasını kullanır (ses tarayıcı sağlayıcısında işlenir); kurucu kullanımına uygundur.
 - KVKK metnindeki "SELİN" ifadeleri hukuki metin olduğu için değiştirilmedi (kurucu kararı gerekir).

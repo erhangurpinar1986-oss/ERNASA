@@ -78,6 +78,9 @@ def complete(db, agent, messages, *, tools=None, data_class='internal', timeout=
             reasons.append(f'{provider}: {why}')
             continue
         paid = ai_providers.PROVIDERS[provider]['paid']
+        if paid and config.get('paid_lock'):
+            reasons.append(f'{provider}: ücretli model kilitli (limit 0 TL; ücretli modele otomatik geçilmez)')
+            continue
         if paid:
             try:
                 store.check_budget(db, 1, config)
@@ -123,4 +126,34 @@ def complete(db, agent, messages, *, tools=None, data_class='internal', timeout=
             calls.append({'id': call.id, 'name': call.function.name, 'arguments': arguments})
         return {'content': (message.content or '').strip(), 'tool_calls': calls, 'provider': provider, 'model': model,
                 'fallback': [r for r in reasons]}
+    # Render kayıtlarında teşhis için (gerekçeler anahtar değeri veya içerik içermez)
+    print(f"NEXUS_LLM_UNAVAILABLE agent={agent} reasons={'; '.join(reasons) or 'zincir boş'}", flush=True)
     raise Unavailable('; '.join(reasons) or 'Uygun model sağlayıcısı yok.')
+
+
+KEY_PREFIX = {'groq': 'gsk_', 'gemini': 'AIza', 'openai': 'sk-'}
+
+
+def key_report():
+    """Ortam değişkeni teşhisi — değer asla gösterilmez. Dönen: sağlayıcı → {'durum', 'benzer'}.
+    Benzer adlı değişkenler (ör. 'GROQ_KEY', 'groq_api_key') yanlış adlandırmayı ortaya çıkarır."""
+    import os
+    import ai_providers
+    out = {}
+    for provider, meta in ai_providers.PROVIDERS.items():
+        name = meta['env']
+        raw = os.environ.get(name)
+        stem = provider.upper()
+        similar = sorted(k for k in os.environ if stem in k.upper() and k != name)
+        if raw is None:
+            state = f'{name} bu sunucu sürecinde tanımlı değil'
+        elif not raw.strip():
+            state = f'{name} tanımlı ama boş'
+        elif raw != raw.strip():
+            state = f'{name} tanımlı; başında/sonunda boşluk var (kodda temizlenir)'
+        elif not raw.startswith(KEY_PREFIX[provider]):
+            state = f'{name} tanımlı ama beklenen biçimde değil ({KEY_PREFIX[provider]}… ile başlamıyor)'
+        else:
+            state = f'{name} tanımlı ({len(raw)} karakter)'
+        out[provider] = {'durum': state, 'benzer': similar}
+    return out
