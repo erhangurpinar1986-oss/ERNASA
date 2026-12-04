@@ -344,7 +344,7 @@ def preview(actor, selection: Selection):
         _subject, _body, items = plan(db.cursor(), actor, selection.application_ids, selection.subject,
                                       selection.body)
     samples = [{"application_id": i["application_id"], "name": i["name"], "email": i["email"],
-                "subject": i["subject"], "body": i["body"]} for i in items if i["status"] == "queued"][:3]
+                "subject": i["subject"], "body": i["body"]} for i in items if i["status"] == "queued"]
     return {"counts": _counts(items), "samples": samples,
             "recipients": [{k: i[k] for k in ("application_id", "name", "email", "position", "status", "reason")}
                            for i in items],
