@@ -13,6 +13,7 @@ from . import address_catalog, billing_http, boru_api, firma, ik_bridge, intervi
 from contextlib import closing
 from datetime import date, timedelta
 from . import demo
+from .nexus import http as nexus_http
 from http.cookies import SimpleCookie
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
@@ -58,6 +59,10 @@ ACCESS['supervisor'] = ACCESS['supervisor'] | {'/guvenlik'}
 ACCESS['staff'] = ACCESS['staff'] | {'/guvenlik'}
 GROUPS = tuple((label, routes + ('/guvenlik', '/guvenlik-merkezi')) if label == 'Güvenlik ve Sistem' else (label, routes)
                for label, routes in GROUPS)
+# ERNASA NEXUS 12: 12 ajanlı yönetim merkezi (yalnız kurucu; ekranlar control/nexus/http.py içinde).
+NAV['/nexus'] = 'NEXUS 12 Yönetim Merkezi'
+ACCESS['founder'] = ACCESS['founder'] | {'/nexus'}
+GROUPS = GROUPS + (('NEXUS 12', ('/nexus',)),)
 ASSETS = {'/control.css': ('control.css', 'text/css; charset=utf-8'),
           '/sales-menu.js': ('sales-menu.js', 'application/javascript; charset=utf-8'),
           '/design-system.css': ('design-system.css', 'text/css; charset=utf-8'),
@@ -1429,6 +1434,8 @@ class Handler(BaseHTTPRequestHandler):
             if billing_http.handle(self,path,post):
                 return
             if boru_api.handle(self,path,post):
+                return
+            if nexus_http.handle(self,path,post):
                 return
             if sales_http.handle(self,path,post):
                 return

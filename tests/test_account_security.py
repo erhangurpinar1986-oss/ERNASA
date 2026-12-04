@@ -304,7 +304,9 @@ class SecurityCenterTests(Base):
 
     def test_menu_keeps_existing_order(self):
         keys = list(app.NAV)
-        self.assertEqual(keys[-2:], ['/guvenlik', '/guvenlik-merkezi'])
+        # NEXUS 12 (ayrı menü grubu) en sona eklendi; mevcut sıra ve güvenlik ekranlarının yeri değişmedi.
+        self.assertEqual(keys[-1], '/nexus')
+        self.assertEqual(keys[-3:-1], ['/guvenlik', '/guvenlik-merkezi'])
         self.assertIn('/guvenlik-merkezi', app.ACCESS['founder'])
         self.assertNotIn('/guvenlik-merkezi', app.ACCESS['supervisor'])
         self.assertIn('/guvenlik', app.ACCESS['staff'])
