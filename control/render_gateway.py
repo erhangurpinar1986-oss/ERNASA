@@ -142,6 +142,10 @@ def start_control():
         server.origin = origin
         server.public_prefix = "/control"
         server.internal_host = f"127.0.0.1:{server.server_port}"
+        if os.getenv("ERNASA_NEXUS_SCHEDULER") == "1":
+            # NEXUS 12 döngüsü yalnız bu bayrakla başlar; ajanlar ayrıca CONTROL'de "Sistemi başlat" ile çalışır.
+            from .nexus import runtime as nexus_runtime
+            nexus_runtime.start_scheduler(target)
         old = os.environ.get("ERNASA_IK_CONTROL_URL")
         os.environ["ERNASA_IK_CONTROL_URL"] = f"http://{server.internal_host}"
         worker = Thread(target=server.serve_forever,daemon=True)
@@ -149,6 +153,9 @@ def start_control():
         try:
             yield server
         finally:
+            if os.getenv("ERNASA_NEXUS_SCHEDULER") == "1":
+                from .nexus import runtime as nexus_runtime
+                nexus_runtime.stop_scheduler()
             server.shutdown()
             worker.join()
             if old is None:
@@ -173,6 +180,11 @@ async def forward(request, server):
         # Shopier webhook metadata (dedupe id, event type, HS256 signature) is needed by the handler.
         headers.update({name:request.headers[name] for name in
                         ("shopier-webhook-id","shopier-event","shopier-signature","shopier-timestamp")
+                        if name in request.headers})
+    if path.startswith("/nexus/hook/"):
+        # NEXUS 12 webhook'ları kendi gizli anahtarlarıyla doğrulanır (Vapi, ERNASA SIP köprüsü, zamanlayıcı).
+        headers.update({name:request.headers[name] for name in
+                        ("authorization","x-vapi-secret","x-nexus-timestamp","x-nexus-signature")
                         if name in request.headers})
     headers["host"] = urlsplit(server.origin).netloc
     url = httpx.URL(scheme="http",host="127.0.0.1",port=server.server_port,path=path,query=request.scope["query_string"])

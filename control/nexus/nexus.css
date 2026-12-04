@@ -1,0 +1,36 @@
+/* ERNASA NEXUS 12 · CONTROL ekleri (control.css değişkenlerini kullanır) */
+.nexus-tabs {display:flex;flex-wrap:wrap;gap:8px;margin:0 0 18px}
+.nexus-tabs a {padding:8px 12px;border:1px solid #d7deea;border-radius:99px;text-decoration:none;font-weight:700;font-size:14px}
+.nexus-tabs a[aria-current="page"] {background:var(--navy,#14284b);color:#fff;border-color:var(--navy,#14284b)}
+.nexus-grid {display:grid;grid-template-columns:repeat(auto-fill,minmax(300px,1fr));gap:14px;margin:14px 0}
+.nexus-agent header {display:flex;justify-content:space-between;align-items:center;gap:8px}
+.nexus-agent h2 {margin:0;font-size:20px}
+.nexus-title {margin:4px 0 8px;color:#5a6782;font-weight:600;font-size:14px}
+.nexus-report {font-size:14px;line-height:1.45;min-height:60px}
+.nexus-meta {font-size:13px;color:#5a6782}
+.nexus-actions {display:flex;flex-wrap:wrap;gap:6px;align-items:flex-end}
+.inline-form {display:inline-flex;flex-wrap:wrap;gap:6px;align-items:flex-end;margin:4px 6px 4px 0}
+.inline-form button {padding:7px 11px;font-size:13px}
+.inline-form input {max-width:190px}
+button.danger,.danger button {background:#b3261e;border-color:#b3261e;color:#fff}
+.nexus-error {background:#fff0ef;color:#9f2921}
+.nexus-matrix {display:grid;grid-template-columns:minmax(160px,220px) 1fr;gap:6px 14px;margin:0 0 12px}
+.nexus-matrix dt {font-weight:700}
+.nexus-matrix dd {margin:0}
+fieldset {border:1px solid #d7deea;border-radius:10px;padding:8px 12px;display:flex;flex-wrap:wrap;gap:10px}
+.nexus-log {list-style:none;padding:0;margin:12px 0;max-height:420px;overflow:auto;display:flex;flex-direction:column;gap:8px}
+.nexus-log li {padding:10px 12px;border-radius:12px;background:#f3f6fb;max-width:85%}
+.nexus-log li.lara {background:#eaf1ff;align-self:flex-start}
+.nexus-log li.user {background:#e8f7ee;align-self:flex-end}
+.nexus-log small {color:#5a6782}
+.nexus-voice textarea, .card textarea {width:100%;font:13px/1.4 ui-monospace,Consolas,monospace}
+#lara-mic[aria-pressed="true"] {background:#1f7a3f;border-color:#1f7a3f;color:#fff}
+.nexus-report-item {border-bottom:1px solid #e3e8f2;padding:8px 0}
+.nexus-report-item h3 {font-size:15px;margin:0 0 4px}
+@media (max-width:640px){.nexus-matrix{grid-template-columns:1fr}.nexus-log li{max-width:100%}}
+/* onay kutuları: etiketle aynı satırda */
+label:has(> input[type=checkbox]) {display:flex;align-items:flex-start;gap:8px;font-weight:600;min-width:0}
+label > input[type=checkbox] {width:18px;height:18px;min-height:0;flex:0 0 auto;margin-top:2px;padding:0}
+.nexus-phone > form, .nexus-phone > details {display:flex;flex-wrap:wrap;gap:8px;align-items:flex-end;padding:12px 0;border-top:1px solid #e3e8f2;margin:0}
+.nexus-phone > form label {flex:1 1 220px}
+.nexus-phone > form label:has(> input[type=checkbox]) {flex:1 1 100%}
