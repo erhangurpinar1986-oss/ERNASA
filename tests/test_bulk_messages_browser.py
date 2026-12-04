@@ -87,7 +87,8 @@ def test_bulk_message_from_decision_center_desktop_and_mobile(browser_app):
         page.get_by_role("tab", name="Bildirimler").click()
         history = page.locator(".ebm-history")
         history.get_by_text("Sağlayıcıya iletildi").first.wait_for()
-        assert "İletişim Geçmişi" in history.inner_text()
+        assert history.locator("h4").first.text_content() == "İletişim Geçmişi"
+        assert "null" not in history.text_content()
         assert not errors, errors
         context.close()
 

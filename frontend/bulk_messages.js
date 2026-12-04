@@ -27,6 +27,8 @@
         }
         return node;
     }
+    // replaceChildren(null) "null" metni ekler; boş öğeler her zaman ayıklanır.
+    const fill = (node, ...items) => node.replaceChildren(...items.flat().filter(x => x !== null && x !== undefined && x !== false));
     const when = value => value ? new Date(value).toLocaleString("tr-TR", {timeZone: "Europe/Istanbul",
         day: "2-digit", month: "2-digit", year: "numeric", hour: "2-digit", minute: "2-digit"}) : "—";
     const newKey = () => (window.crypto?.randomUUID ? crypto.randomUUID().replace(/-/g, "")
@@ -247,7 +249,7 @@
         function drawTemplateTools() {
             templateTools.replaceChildren();
             if (!canEdit) return;
-            templateTools.append(
+            fill(templateTools,
                 el("button", {type: "button", class: "ebm-btn", onclick: () => saveTemplate(true)}, "Yeni şablon olarak kaydet"),
                 current ? el("button", {type: "button", class: "ebm-btn", onclick: () => saveTemplate(false)}, "Şablonu güncelle") : null,
                 current ? el("button", {type: "button", class: "ebm-btn ebm-danger", onclick: archiveTemplate}, "Şablonu kaldır") : null);
@@ -287,7 +289,7 @@
         const previewButton = el("button", {type: "button", class: "ebm-btn ebm-primary"}, "Ön izle ve devam et");
         function compose() {
             m.setTitle("Toplu Mesaj Gönder");
-            m.body.replaceChildren(
+            fill(m.body,
                 el("div", {}, el("p", {class: "ebm-note", text: "Seçilen adaylar (" + ids.length + ")"}), chips),
                 el("label", {}, "Hazır mesaj şablonu", templateSelect), templateTools,
                 el("label", {}, "E-posta konusu", subject),
@@ -335,7 +337,7 @@
             confirmBox.addEventListener("change", () => { sendButton.disabled = !confirmBox.checked || !c.sendable; });
             const problems = data.recipients.filter(r => r.status !== "queued");
             const sendStatus = el("p", {class: "ebm-note", role: "status"});
-            m.body.replaceChildren(
+            fill(m.body,
                 el("div", {class: "ebm-stats"},
                     stat(c.total, "Seçilen"), stat(c.sendable, "Gönderilecek"),
                     stat(c.invalid_email, "Geçersiz e-posta"), stat(c.duplicate, "Mükerrer")),
@@ -404,7 +406,7 @@
                     {include_unconfirmed: true})); }
                 catch (error) { note.textContent = error.message; }
             }}, "Doğrulanamayan " + unconfirmed + " gönderimi yeniden dene"));
-            box.replaceChildren(
+            fill(box,
                 el("p", {class: "ebm-note", text: "Konu: " + data.campaign.subject + " · " + when(data.campaign.created_at)}),
                 el("div", {class: "ebm-stats"}, stat(s.total, "Toplam aday"), stat(s.success, "Başarılı"),
                     stat(s.failed, "Başarısız"), stat(s.pending, "Bekleyen"), stat(s.skipped, "Atlanan (mükerrer)"),
@@ -455,7 +457,7 @@
                           pill(msg.status, msg.status_label), msg.provider_message_id || "—", msg.error_message || "—"]]),
                     el("div", {class: "ebm-preview"}, el("h4", {text: "Konu: " + msg.subject}),
                         el("p", {class: "ebm-note", text: "Alıcı: " + (msg.recipient || "—")}), document.createTextNode(msg.body))));
-                card.replaceChildren(el("h4", {text: "İletişim Geçmişi"}),
+                fill(card, el("h4", {text: "İletişim Geçmişi"}),
                     items.length ? el("div", {}, items) : el("p", {class: "ebm-note", text: "Bu adaya henüz toplu mesaj gönderilmedi."}),
                     data.automated.length ? el("div", {}, el("p", {class: "ebm-note", text: "Otomatik süreç bildirimleri"}),
                         table(["Bildirim", "Durum", "Deneme", "Tarih"], data.automated.map(a => [a.subject,
