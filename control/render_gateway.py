@@ -142,8 +142,9 @@ def start_control():
         server.origin = origin
         server.public_prefix = "/control"
         server.internal_host = f"127.0.0.1:{server.server_port}"
-        if os.getenv("ERNASA_NEXUS_SCHEDULER") == "1":
-            # NEXUS 12 döngüsü yalnız bu bayrakla başlar; ajanlar ayrıca CONTROL'de "Sistemi başlat" ile çalışır.
+        if os.getenv("ERNASA_NEXUS_SCHEDULER", "1") != "0":
+            # NEXUS 12 döngüsü varsayılan olarak başlar (ERNASA_NEXUS_SCHEDULER=0 ile kapatılır). Döngü yalnız CONTROL'de
+            # "Sistemi başlat" denmişse ajan görevlerini çalıştırır; yapay zekâ gerektirmeyen görevler model olmadan çalışır.
             from .nexus import runtime as nexus_runtime
             nexus_runtime.start_scheduler(target)
         old = os.environ.get("ERNASA_IK_CONTROL_URL")
@@ -153,7 +154,7 @@ def start_control():
         try:
             yield server
         finally:
-            if os.getenv("ERNASA_NEXUS_SCHEDULER") == "1":
+            if os.getenv("ERNASA_NEXUS_SCHEDULER", "1") != "0":
                 from .nexus import runtime as nexus_runtime
                 nexus_runtime.stop_scheduler()
             server.shutdown()

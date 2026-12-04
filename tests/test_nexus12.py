@@ -13,7 +13,7 @@ from datetime import datetime, timezone
 import pytest
 
 from control import app as c
-from control.nexus import agents, lara, leads, llm, runtime, simulation, store, telephony, tools
+from control.nexus import agents, labels, lara, leads, llm, runtime, simulation, store, telephony, tools
 
 FOUNDER_TOKEN, CSRF = 'founder-token-nexus', 'csrf-nexus-123'
 MONDAY_11 = datetime(2026, 12, 7, 8, 0, tzinfo=timezone.utc)  # Pazartesi 11:00 TSİ
@@ -285,7 +285,7 @@ def test_queue_approval_simulated_call_demo_and_costs(env):
         assert done['cost_estimated'] == 1 and store.spent(db) == 0
         assert db.execute("SELECT COUNT(*) FROM nexus_turns WHERE session_id=?", (call['session_id'],)).fetchone()[0] == 0  # metin saklanmaz
     body = http(env, 'GET', '/nexus/aramalar')[2]
-    assert 'Örnek Lojistik' in body and '2:10' in body and 'demo' in body
+    assert 'Örnek Lojistik' in body and '2:10' in body and 'Demo planlandı' in body
     real, simulated = body.split('Benzetim görüşmeleri', 1)
     assert 'Örnek Lojistik' not in real.split('Gerçek görüşmeler', 1)[1] and 'Örnek Lojistik' in simulated
     assert 'deftere işlenmedi' in simulated
@@ -326,10 +326,10 @@ def test_founder_browser_conversation_assigns_task_and_remembers(env):
     assert api(env, '/nexus/api/lara/soyle', {'oturum': session, 'metin': 'x'}, origin='https://kotu.example')[0] == 403
     status, _, body = api(env, '/nexus/api/lara/soyle', {'oturum': session, 'metin': "Kaan'a güvenlik raporu hazırlat"})
     reply = json.loads(body)
-    assert status == 200 and reply['actions'] == [{'tool': 'assign_task', 'ok': True}] and 'sure_ms' in reply
+    assert status == 200 and reply['actions'] == [{'tool': 'assign_task', 'ok': True, 'etiket': 'Ajana görev verdi'}] and 'sure_ms' in reply
     assert 'assign_task' in backend.calls[0]['tools'] and backend.calls[0]['data_class'] == 'internal'
     status, _, body = api(env, '/nexus/api/lara/soyle', {'oturum': session, 'metin': "Emre'ye sor"})
-    assert json.loads(body)['actions'] == [{'tool': 'ask_agent', 'ok': True}]
+    assert json.loads(body)['actions'] == [{'tool': 'ask_agent', 'ok': True, 'etiket': 'Ajana danıştı'}]
     assert api(env, '/nexus/api/lara/bitir', {'oturum': session, 'saniye': 75})[0] == 200
     with db_of(env) as db:
         task = db.execute("SELECT * FROM nexus_tasks WHERE agent='kaan'").fetchone()
@@ -350,7 +350,8 @@ def test_lara_reports_model_unavailability_honestly(env):
         store.save_setting(db, 'allow_free_tier_internal', False, 't')
         sid = lara.start_session(db, 'tarayici', 'kurucu', founder_verified=True)
         out = lara.respond(db, sid, 'Merhaba')
-        assert 'ulaşamıyorum' in out['reply'] and out.get('unavailable')
+        assert out.get('unavailable') and out['durum'] in ('anahtar', 'izin', 'baglanti')
+        assert out['reply'].startswith(('Yapay zekâ modeli için API anahtarı', 'Bu görüşme türü', 'Şu anda yapay zekâ'))
 
 
 def test_realtime_secret_requires_paid_approval(env):
@@ -468,18 +469,19 @@ def test_simulation_suite_all_pass():
 
 
 def test_overview_shows_duties_and_schedule_for_every_agent(env):
-    body = http(env, 'GET', '/nexus')[2]
-    for spec in agents.AGENTS.values():
-        assert spec['duties'][0] in body.replace('&#x27;', "'")
+    body = http(env, 'GET', '/nexus')[2].replace('&#x27;', "'")
+    for agent, spec in agents.AGENTS.items():
+        for duty in spec['duties']:
+            assert duty in body, duty
         for routine in spec['routines']:
-            assert agents.schedule_text(routine) in body
-    assert 'her gün 08:30 · sonraki 07.12 08:30' not in body  # Pzt 11:00 → brifing ertesi gün
-    assert 'daily_brief</strong>: her gün 08:30 · sonraki 08.12 08:30' in body
-    assert 'kaan' in body and 'döngü kapalıyken çalışmaz' in body
+            assert f"{labels.routine(routine['id'])}: {agents.schedule_text(routine)}" in body
+    # Pzt 11.00: LARA brifingi ertesi gün 08.30; Ada haftaya değil ertesi gün 07.30
+    assert 'Sonraki çalışma</dt><dd>07.12.2026 11.30 · Arama Kuyruğunu İşle' in body
+    assert 'Sonraki çalışma</dt><dd>07.12.2026 12.00 · Kalite ve Tutarlılık Kontrolü' in body
     local = store.local_now()
-    weekly = agents.next_run({'cadence': 'weekly', 'weekday': 0, 'at': '09:00'}, local)
-    assert weekly.strftime('%d.%m %H:%M') == '14.12 09:00'
+    assert agents.next_run({'cadence': 'weekly', 'weekday': 0, 'at': '09:00'}, local).strftime('%d.%m %H:%M') == '14.12 09:00'
     assert agents.next_run({'cadence': 'tick', 'every': 30}, local).strftime('%H:%M') == '11:30'
+    assert 'LARA ile Konuş' in body and 'data-lara-start' in body
 
 
 def test_real_model_connection_tests_are_labelled_real(env, monkeypatch):

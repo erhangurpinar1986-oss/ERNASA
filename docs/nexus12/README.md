@@ -97,7 +97,28 @@ Netgsm dakika ücreti (0,34–1,10 TL/dk) tüm seçeneklere eklenir. Önerim: **
 5. Telefon sağlayıcısı "Kapalı", gerçek zamanlı (ücretli) ses kapalı kalır. Sistem duraklatılmış başlar; ajan döngüsü için
    `ERNASA_NEXUS_SCHEDULER=1` + "Sistemi başlat".
 
-## 8. Bilinen sınırlar
+## 8. Otomatik döngü için Render ayarları
+- Döngü artık varsayılan olarak başlar; ek ortam değişkeni gerekmez. Kapatmak için `ERNASA_NEXUS_SCHEDULER=0`. Döngü her
+  dakika çalışır, her döngüde veritabanına kalp atışı yazar; Genel bakış ve Canlı görev akışı "Otomatik döngü: çalışıyor" gösterir.
+- Render'da birden çok örnek (instance) çalışıyorsa her biri döngü başlatır; görevler koşullu güncellemeyle sahiplenildiği ve
+  düzenli görevler tekil anahtarla planlandığı için aynı görev iki kez çalışmaz.
+- Ardından CONTROL'de "Sistemi başlat". Ajanlar planlı saatlerinde (TSİ) çalışır; aynı gün aynı görev ikinci kez planlanmaz.
+- Sunucu yeniden başlarsa yarım kalan görevler 15 dakika sonra yeniden kuyruğa alınır (en çok 3 deneme); görev ve rapor
+  kayıtları veritabanında kalıcıdır.
+- Gemini/Groq için mevcut `GEMINI_API_KEY` ve `GROQ_API_KEY` kullanılır; Ollama yoktur. Ücretsiz kota dolarsa LARA Türkçe
+  bildirir ve ücretli modele geçmez.
+
+## 9. Canlı görev akışı ve hata teşhisi
+- CONTROL › NEXUS 12 › Canlı görev akışı: her ajanın şu anki görevi, son görevi ve gerçek hata nedeni, sıradaki işi;
+  görev başlangıç/bitişleri, ajanlar arası aktarımlar, raporlar ve onaylar. Kaynak yalnız veritabanı; 5 saniyede bir yenilenir.
+- Düzenli görevlerin hiçbiri yapay zekâ modeli kullanmaz; model kotası dolsa da çalışır. Yalnız elle verilen serbest görevler
+  ve LARA modele ihtiyaç duyar.
+- Modeller ekranı her sağlayıcı için anahtar durumu, kullanılamama nedeni, bugünkü istek/hata/kota sayısı ve son hatayı gösterir.
+  Bağlantı testi sonucu Render kayıtlarına `NEXUS_AI_TEST` satırı olarak da yazılır.
+- OpenAI Realtime bağlantısı tarayıcıda reddedilirse sağlayıcının hata kodu (ör. `insufficient_quota`) Türkçe gösterilir,
+  `NEXUS_CLIENT_ERROR` kaydı ve "Gerçek test" raporu oluşur; görüşme ücretsiz tarayıcı motoruyla sürer.
+
+## 10. Bilinen sınırlar
 - Gerçek telefon görüşmesi, gerçek Vapi/OpenAI Realtime/Netgsm bağlantısı yapılmadı.
 - Tarayıcı motoru Chrome/Edge konuşma tanımasını kullanır (ses tarayıcı sağlayıcısında işlenir); kurucu kullanımına uygundur.
 - KVKK metnindeki "SELİN" ifadeleri hukuki metin olduğu için değiştirilmedi (kurucu kararı gerekir).

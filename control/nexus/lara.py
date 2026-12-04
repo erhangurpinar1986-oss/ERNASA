@@ -56,11 +56,15 @@ TOOLS = {
     'pending_approvals': _tool('pending_approvals', 'Kurucu onayı bekleyen işlemleri listeler.'),
     'remember': _tool('remember', 'Kurucunun hatırlanmasını istediği bir notu kaydeder.', {'note': {'type': 'string'}}, ('note',)),
     'call_queue_status': _tool('call_queue_status', 'Onaylı arama kuyruğu, bugünkü aramalar ve harcama.'),
+    'company_overview': _tool('company_overview', 'CONTROL\'den yetkili olunan şirket özetini okur: firmalar, abonelikler, satış '
+                              'hattı, demo talepleri, bu ayki doğrulanmış tahsilat (salt okunur, kişisel veri yok).'),
+    'agent_reports': _tool('agent_reports', 'Ajanların son raporlarını sesli sunmak için getirir.',
+                           {'agent': {'type': 'string', 'description': 'Boş bırakılırsa tüm ajanlar'}}),
 }
 CUSTOMER_TOOLS = ('get_prices', 'get_product_info', 'ask_agent', 'list_demo_slots', 'create_demo_request', 'schedule_followup',
                   'log_outcome', 'mark_do_not_call', 'request_human')
 FOUNDER_TOOLS = ('get_prices', 'get_product_info', 'ask_agent', 'daily_brief', 'assign_task', 'agent_status',
-                 'pending_approvals', 'remember', 'call_queue_status', 'list_demo_slots')
+                 'pending_approvals', 'remember', 'call_queue_status', 'list_demo_slots', 'company_overview', 'agent_reports')
 UNVERIFIED_TOOLS = ('verify_founder', 'get_product_info')
 # Müşteri görüşmesinde danışılabilecek ajanlar ve paylaşılabilir (kamuya açık) bilgi türü.
 CUSTOMER_AGENT_SCOPE = {'kaan': 'güvenlik ve KVKK yaklaşımı', 'ada': 'yapay zekânın üründe nasıl kullanıldığı',
@@ -163,7 +167,10 @@ def system_prompt(db, sess):
             '\nKARŞINDAKİ KURUCU (kimliği doğrulandı). Görevin: şirket durumunu raporlamak, sözlü talimatları assign_task ile '
             'doğru ajana görev olarak vermek, gerektiğinde ask_agent ile ajanlardan bilgi almak. Ajanlar: '
             + '; '.join(f"{v['name']} ({k}): {v['title']}" for k, v in agents.AGENTS.items() if k != 'lara') +
-            '. Selin artık NOVA olarak anılır. Görevi hangi ajana verdiğini ve ne zaman sonuçlanacağını söyle. Ücretli bir '
+            '. Görevi hangi ajana verdiğini ve ne zaman sonuçlanacağını söyle. Şirket bilgisini yalnız company_overview, '
+            'raporları yalnız agent_reports veya daily_brief araçlarından oku; araçta olmayan hiçbir sayıyı, adı veya '
+            'tarihi uydurma, bilmiyorsan "kayıtlarda yok" de. Raporları sesli sunarken önce en önemli bulguyu söyle, '
+            'sonra kısa özet ver. Ücretli bir '
             'servisi açma, limit değiştirme, arama başlatma gibi işler kurucunun CONTROL ekranından onayıyla yapılır; bunu belirt.'
             + ('\nÖnceki görüşmelerden hatırladıkların: ' + ' | '.join(m['summary'][:300] for m in memory) if memory else ''))
     if sess['party'] == 'kurucu':
@@ -313,12 +320,53 @@ def dispatch(db, session_id, name, arguments):
         db.execute("INSERT INTO nexus_memory(id,scope,subject,summary,stamp) VALUES(?,?,?,?,?)",
                    (store.uid(), 'kurucu', 'not', str(args.get('note', ''))[:600], store.epoch()))
         return {'kaydedildi': True}
+    if name == 'company_overview':
+        return company_overview(db)
+    if name == 'agent_reports':
+        wanted = agents.resolve(args.get('agent')) if args.get('agent') else None
+        out = []
+        for agent in ([wanted] if wanted else agents.ORDER):
+            row = db.execute('SELECT title,body,level,stamp FROM nexus_reports WHERE agent=? ORDER BY stamp DESC LIMIT 1',
+                             (agent,)).fetchone()
+            out.append({'ajan': agents.name(agent), 'rapor': ({'baslik': row['title'], 'seviye': row['level'],
+                                                               'zaman': store.local_now().fromtimestamp(int(row['stamp']), store.ISTANBUL)
+                                                               .strftime('%d.%m %H:%M'), 'ozet': row['body'][:500]}
+                                                              if row else 'Henüz rapor yok')})
+        return {'raporlar': out}
     if name == 'call_queue_status':
         queued = db.execute("SELECT COUNT(*) FROM nexus_leads WHERE call_status='onayli'").fetchone()[0]
         today_calls = db.execute('SELECT COUNT(*) FROM nexus_calls WHERE started_at>=?', (store.days_ago(1),)).fetchone()[0]
         return {'onayli_kuyruk': int(queued), 'son_24_saat_gorusme': int(today_calls), 'bugunku_harcama': store.money(store.spent(db)),
                 'telefon_saglayici': config['telephony_provider'], 'arama_politikasi_onayli': config['call_policy_approved']}
     raise ToolRefused('Bilinmeyen araç.')
+
+
+def _scalar(db, sql, params=()):
+    try:
+        return db.execute(sql, params).fetchone()[0]
+    except Exception:
+        if hasattr(db, 'raw'):
+            db.raw.rollback()
+        return None
+
+
+def company_overview(db):
+    """CONTROL'den salt okunur, kişisel veri içermeyen şirket özeti (yalnız kurucu oturumunda)."""
+    month_start = store.local_now().strftime('%Y-%m-01')
+    out = {
+        'aktif_firma': _scalar(db, "SELECT COUNT(*) FROM companies WHERE status='Aktif'"),
+        'aktif_abonelik': _scalar(db, "SELECT COUNT(*) FROM subscriptions WHERE status='Aktif'"),
+        'satis_musterisi': _scalar(db, 'SELECT COUNT(*) FROM sales_customers'),
+        'acik_firsat': _scalar(db, 'SELECT COUNT(*) FROM sales_opportunities'),
+        'bekleyen_demo_talebi': _scalar(db, "SELECT COUNT(*) FROM demo_requests WHERE status IN ('yeni','iletisime_gecildi','planlandi')"),
+        'bu_ay_dogrulanmis_tahsilat_tl': None,
+        'nexus_musteri_adayi': _scalar(db, 'SELECT COUNT(*) FROM nexus_leads'),
+    }
+    minor = _scalar(db, 'SELECT COALESCE(SUM(net_minor),0) FROM sales_collections WHERE collected_on>=?', (month_start,))
+    if minor is not None:
+        out['bu_ay_dogrulanmis_tahsilat_tl'] = store.money(minor)
+    out['not'] = 'Değeri None olan alanlar bu veritabanında okunamadı; tahmin edilmez.'
+    return out
 
 
 def verify_founder(db, sess, pin):
@@ -450,10 +498,16 @@ def respond(db, session_id, text, *, data_class=None):
         try:
             out = llm.complete(db, 'lara', messages, tools=tool_specs(session(db, session_id)), data_class=data_class)
         except llm.Unavailable as exc:
-            reply = ('Şu anda yapay zekâ modeline ulaşamıyorum, bu yüzden size doğru yanıt veremem. '
-                     'Lütfen biraz sonra tekrar deneyin.')
+            reason = unavailable_reason(str(exc))
+            reply = {'kota': 'Ücretsiz yapay zekâ kotası doldu; kota sıfırlandığında (genellikle ertesi gün) yeniden '
+                             'yanıt verebilirim. Ücretli modele otomatik geçilmez.',
+                     'anahtar': 'Yapay zekâ modeli için API anahtarı tanımlı değil; şu anda yanıt veremem.',
+                     'izin': 'Bu görüşme türü için onaylı bir yapay zekâ sağlayıcısı yok; kişisel veri ücretsiz modele gönderilmez.',
+                     'sinir': 'Bugünkü model çağrısı sınırıma ulaştım; sınır CONTROL\'deki yetki matrisinden artırılabilir.',
+                     'acil': 'Sistem acil durdurmada; yanıt veremem.'}.get(
+                reason, 'Şu anda yapay zekâ modeline ulaşamıyorum. Lütfen biraz sonra tekrar deneyin.')
             _add_turn(db, session_id, 'assistant', reply)
-            return {'reply': reply, 'actions': actions, 'unavailable': str(exc)}
+            return {'reply': reply, 'actions': actions, 'unavailable': str(exc), 'durum': reason}
         if not out['tool_calls']:
             reply = out['content'] or 'Sizi tam anlayamadım, tekrar eder misiniz?'
             _add_turn(db, session_id, 'assistant', reply)
@@ -468,11 +522,27 @@ def respond(db, session_id, text, *, data_class=None):
                 ok = True
             except ToolRefused as exc:
                 value, ok = {'hata': str(exc)}, False
-            actions.append({'tool': call['name'], 'ok': ok})
+            from . import labels
+            actions.append({'tool': call['name'], 'ok': ok, 'etiket': labels.LARA_TOOLS.get(call['name'], call['name'])})
             messages.append({'role': 'tool', 'tool_call_id': call['id'], 'content': json.dumps(value, ensure_ascii=False, default=str)[:6000]})
     reply = 'Bu isteği tamamlamak için birden çok adım gerekiyor; ekibe görev olarak aktardım.'
     _add_turn(db, session_id, 'assistant', reply)
     return {'reply': reply, 'actions': actions}
+
+
+def unavailable_reason(text):
+    text = text.lower()
+    if 'acil durdurma' in text:
+        return 'acil'
+    if 'günlük model çağrısı sınırı' in text:
+        return 'sinir'
+    if 'kota' in text or 'günlük istek sınırı' in text:
+        return 'kota'
+    if 'anahtar' in text:
+        return 'anahtar'
+    if 'onaylı değil' in text or 'gerçek aday verisi' in text:
+        return 'izin'
+    return 'baglanti'
 
 
 def close(db, session_id, *, summary=None):

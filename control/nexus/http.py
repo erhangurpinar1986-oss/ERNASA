@@ -13,22 +13,21 @@ from contextlib import closing
 from pathlib import Path
 from urllib.parse import parse_qs, urlsplit
 
-from . import agents, lara, leads, llm, runtime, store, telephony, tools
+from . import agents, labels, lara, leads, llm, runtime, store, telephony, tools
 
 ROOT = Path(__file__).resolve().parent
-PAGES = {'/nexus': 'Genel bakış', '/nexus/lara': 'LARA ile konuş', '/nexus/gorevler': 'Görevler ve onaylar',
+PAGES = {'/nexus': 'Genel bakış', '/nexus/canli': 'Canlı görev akışı', '/nexus/lara': 'LARA ile Konuş', '/nexus/gorevler': 'Görevler ve onaylar',
          '/nexus/matris': 'Görev ve yetki matrisi', '/nexus/aramalar': 'Aramalar ve müşteri adayları',
          '/nexus/maliyet': 'Modeller, maliyet ve limitler', '/nexus/raporlar': 'Raporlar'}
 ASSETS = {'/nexus/nexus.js': ('nexus.js', 'application/javascript; charset=utf-8'),
+          '/nexus/nexus-live.js': ('nexus-live.js', 'application/javascript; charset=utf-8'),
           '/nexus/nexus.css': ('nexus.css', 'text/css; charset=utf-8')}
 HOOKS = ('/nexus/hook/vapi', '/nexus/hook/bridge', '/nexus/hook/tick')
 CSP = ("default-src 'none'; style-src 'self'; img-src 'self' data:; script-src 'self'; form-action 'self'; "
        "frame-ancestors 'none'; base-uri 'none'; connect-src 'self' https://api.openai.com; media-src 'self' blob:")
 LEVEL = {'bilgi': 'status-approved', 'uyari': 'status-pending', 'kritik': 'status-rejected'}
-TASK_STATUS = {'bekliyor': 'Bekliyor', 'calisiyor': 'Çalışıyor', 'onay_bekliyor': 'Onay bekliyor', 'tamamlandi': 'Tamamlandı',
-               'basarisiz': 'Başarısız', 'iptal': 'İptal'}
-CALL_STATUS = {'planlandi': 'Planlandı', 'caliyor': 'Çalıyor', 'gorusmede': 'Görüşmede', 'tamamlandi': 'Tamamlandı',
-               'cevapsiz': 'Cevapsız', 'basarisiz': 'Başarısız', 'reddedildi': 'Reddedildi'}
+TASK_STATUS = labels.TASK_STATUS
+CALL_STATUS = labels.CALL_STATUS
 
 _hits, _hits_lock = {}, threading.Lock()
 
@@ -185,10 +184,14 @@ def _api(h, c, db, actor, path, post):
         db.commit()
         return _json_reply(h, status, value)
     if not post:
+        if path == '/nexus/api/akis':
+            query = {k: v[-1] for k, v in parse_qs(urlsplit(h.path).query, max_num_fields=4).items()}
+            since = int(query['son']) if str(query.get('son', '')).isdigit() else store.epoch() - 7200
+            return _json(h, 200, live_snapshot(db, since))
         if path == '/nexus/api/durum':
             config = store.settings(db)
             return _json(h, 200, {'calisiyor': config['running'], 'acil': config['emergency_stop'],
-                                  'zamanlayici': runtime.scheduler_state(), 'model': llm.available(db, 'lara')})
+                                  'zamanlayici': scheduler_health(db, config)['state'], **model_status(db)})
         raise Problem(405, 'Yalnız POST.')
     if h.headers.get('Origin') != h.server.origin:
         raise Problem(403, 'İstek kaynağı geçersiz.')
@@ -221,6 +224,16 @@ def _api(h, c, db, actor, path, post):
         runtime._persist(db, 'lara', None, tools.result('Tarayıcı ses testi (kurucu cihazı)', body, 'bilgi' if ok else 'uyari',
                                                         {**checks, 'voice': voice}, kind='gercek_test'))
         return _json(h, 200, {'kaydedildi': True, 'tamam': ok})
+    if path == '/nexus/api/lara/istemci-hatasi':
+        source = re.sub(r'[^a-z\-]', '', str(data.get('kaynak', '')))[:30]
+        code = re.sub(r'[^\w\-.]', '', str(data.get('kod', '')))[:60]
+        status = int(data.get('durum') or 0) if str(data.get('durum', '')).isdigit() else 0
+        message = re.sub(r'(sk-|Bearer\s+)[A-Za-z0-9_\-]{6,}', r'\1***', str(data.get('ileti', '')))[:300]
+        print(f'NEXUS_CLIENT_ERROR source={source} status={status} code={code} message={message!r}', flush=True)
+        runtime._persist(db, 'lara', None, tools.result(
+            'Sağlayıcı bağlantı hatası (kurucu tarayıcısı)', f'{source}: HTTP {status} · {code or "kod yok"} · {message or "ileti yok"}.',
+            'kritik', {'source': source, 'status': status, 'code': code}, kind='gercek_test'))
+        return _json(h, 200, {'kaydedildi': True})
     session_id = str(data.get('oturum', ''))
     sess = lara.session(db, session_id)
     if sess['channel'] != 'tarayici' or int(sess['closed']):
@@ -299,7 +312,8 @@ def _action(h, c, db, actor, path, data):
         elif action == 'acil_durdur':
             runtime.emergency(db, True, who)
         elif action == 'acil_kaldir':
-            if data.get('onay') != 'ACİL DURDURMAYI KALDIR':
+            typed = re.sub(r'\s+', ' ', str(data.get('onay', ''))).strip().replace('i', 'İ').replace('ı', 'I').upper()
+            if typed not in ('ACİL DURDURMAYI KALDIR', 'ACIL DURDURMAYI KALDIR'):
                 raise ValueError('Onay metni hatalı.')
             runtime.emergency(db, False, who)
         elif action == 'tick':
@@ -426,6 +440,8 @@ def _action(h, c, db, actor, path, data):
         if action == 'baglanti':
             import ai_providers
             results = [ai_providers.connection_test(p) for p in ('gemini', 'groq')]
+            for r in results:  # Render kayıtlarından teşhis için (anahtar veya içerik yazılmaz)
+                print(f"NEXUS_AI_TEST provider={r['provider']} model={r['model']} ok={r['ok']} detail={r['detail']}", flush=True)
             ok = [r for r in results if r['ok']]
             body = ' · '.join(f"{r['provider']} / {r['model']}: {'BAŞARILI' if r['ok'] else 'BAŞARISIZ'} "
                               f"({r.get('latency_ms', '—')} ms; {r['detail']})" for r in results)
@@ -505,94 +521,341 @@ def _ago(stamp):
     return store.local_now().fromtimestamp(int(stamp), store.ISTANBUL).strftime('%d.%m %H:%M')
 
 
+WINDOW = {'daily': 26 * 3600, 'weekly': 8 * 86400}
+WORK = {'aktif': ('Aktif · görev yürütüyor', 'status-approved'), 'calisiyor': ('Çalışıyor', 'status-new'),
+        'bekliyor': ('Bekliyor', 'status-pending'), 'duraklatildi': ('Duraklatıldı', 'status-submitted'),
+        'hata': ('Hata', 'status-rejected')}
+
+
+def scheduler_health(db, config):
+    """Otomatik döngü gerçekten çalışıyor mu? (Bu sunucudaki iş parçacığı + veritabanındaki ortak kalp atışı.)"""
+    beat = config.get('scheduler_heartbeat') or {}
+    age = store.epoch() - int(beat.get('at', 0)) if beat.get('at') else None
+    local = runtime.scheduler_state()
+    alive = age is not None and age <= 300
+    if config['emergency_stop']:
+        state, text = 'durdu', 'Acil durdurma açık; hiçbir ajan çalışmaz.'
+    elif not alive:
+        state, text = 'kapali', ('Otomatik döngü çalışmıyor: bu sunucuda döngü başlamadı (Render ortamında ERNASA_NEXUS_SCHEDULER=0 '
+                                 'olmamalı; servis yeniden başlatılmalı).' if not local['alive'] else
+                                 'Döngü bu sunucuda başladı; ilk kalp atışı bekleniyor (en geç 1 dakika).')
+    elif not config['running']:
+        state, text = 'duraklatildi', 'Döngü çalışıyor ama sistem duraklatıldı; ajanlar düzenli görev yürütmez. "Sistemi başlat" ile açılır.'
+    else:
+        state, text = 'calisiyor', 'Otomatik döngü çalışıyor; ajanlar planlı saatlerinde görevlerini yürütüyor.'
+    return {'state': state, 'text': text, 'age': age, 'beat': beat, 'local': local}
+
+
+def agent_state(db, agent, config, health):
+    value = agents.agent_settings(db, agent)
+    spec = agents.AGENTS[agent]
+    enabled = 'Durduruldu' if value['killed'] else 'Etkin' if value['active'] else 'Pasif'
+    running = db.execute("SELECT COUNT(*) FROM nexus_tasks WHERE agent=? AND status='calisiyor'", (agent,)).fetchone()[0]
+    pending = db.execute("SELECT COUNT(*) FROM nexus_tasks WHERE agent=? AND status='bekliyor'", (agent,)).fetchone()[0]
+    last = db.execute("SELECT title,status,error,result,updated_at FROM nexus_tasks WHERE agent=? AND status IN ('tamamlandi','basarisiz') "
+                      'ORDER BY updated_at DESC LIMIT 1', (agent,)).fetchone()
+    last_routine = db.execute("SELECT updated_at FROM nexus_tasks WHERE agent=? AND kind='rutin' AND status='tamamlandi' "
+                              'ORDER BY updated_at DESC LIMIT 1', (agent,)).fetchone()
+    window = min(WINDOW.get(r['cadence'], int(r.get('every', 60)) * 180) for r in spec['routines'])
+    recent = bool(last_routine and store.epoch() - int(last_routine['updated_at']) <= window)
+    if running:
+        work, why = 'calisiyor', f'{running} görev şu anda çalışıyor.'
+    elif last and last['status'] == 'basarisiz':
+        work, why = 'hata', 'Son görev başarısız: ' + (last['error'] or 'neden kaydedilmedi')[:180]
+    elif enabled != 'Etkin':
+        work, why = 'duraklatildi', 'Ajan ' + enabled.lower() + '.'
+    elif health['state'] != 'calisiyor':
+        work, why = 'duraklatildi', {'kapali': 'Otomatik döngü çalışmıyor (sistem durumu bölümüne bakın).',
+                                     'duraklatildi': 'Sistem duraklatıldı; planlı görevler çalışmaz.',
+                                     'durdu': 'Acil durdurma açık.'}.get(health['state'], health['text'])
+    elif recent:
+        work, why = 'aktif', 'Planlı görevini zamanında yürüttü.'
+    else:
+        work, why = 'bekliyor', (f'{pending} görev sırada.' if pending else 'Henüz planlı çalışma zamanı gelmedi.')
+    local = store.local_now()
+    upcoming = min(((agents.next_run(r, local), r) for r in spec['routines']), key=lambda x: x[0])
+    return {'enabled': enabled, 'work': work, 'why': why, 'pending': pending, 'last': last, 'next': upcoming,
+            'settings': value, 'tasks_today': db.execute(
+                "SELECT COUNT(*) FROM nexus_tasks WHERE agent=? AND status IN ('tamamlandi','basarisiz') AND updated_at>=?",
+                (agent, int(local.replace(hour=0, minute=0, second=0).timestamp()))).fetchone()[0]}
+
+
+def provider_diagnostics():
+    """Her sağlayıcının neden kullanılabildiği/kullanılamadığı: anahtar, uygunluk gerekçesi, bugünkü istek ve son hata.
+    Kaynak: ai_providers kullanım defteri (aday metni ve anahtar değeri içermez)."""
+    import ai_providers
+    from contextlib import closing as _closing
+    from database import get_connection
+    config = ai_providers.settings()
+    models = {e['provider']: e['model'] for e in ai_providers._chain('dialog', config)}
+    out = []
+    usage = {}
+    try:
+        ai_providers._ensure()
+        with _closing(get_connection()) as hr:
+            cur = hr.cursor()
+            cur.execute("SELECT provider,status,COUNT(*) AS n FROM ernasa_ai_usage WHERE day=? GROUP BY provider,status",
+                        (ai_providers._day(),))
+            for row in cur.fetchall():
+                usage.setdefault(row['provider'], {})[row['status']] = int(row['n'])
+            cur.execute("SELECT provider,status,error,created_at,purpose FROM ernasa_ai_usage u WHERE status!='ok' AND created_at="
+                        "(SELECT MAX(created_at) FROM ernasa_ai_usage v WHERE v.provider=u.provider AND v.status!='ok')")
+            last_error = {r['provider']: dict(r) for r in cur.fetchall()}
+    except Exception:
+        last_error = {}
+    for provider, meta in ai_providers.PROVIDERS.items():
+        model = models.get(provider) or ai_providers.DIALOG_MODELS[provider][0]
+        why = ai_providers.eligibility(provider, model, 'synthetic', config)
+        counts = usage.get(provider, {})
+        err = last_error.get(provider)
+        out.append({'provider': provider, 'label': f"{meta['label']} · {meta['env']}", 'model': model, 'key': ai_providers.key_configured(provider),
+                    'ready': why is None, 'why': why or 'Kullanılabilir', 'paid': meta['paid'],
+                    'today': f"{sum(counts.values())} istek · {counts.get('ok', 0)} başarılı · {counts.get('error', 0)} hata · "
+                             f"{counts.get('quota', 0)} kota",
+                    'last_error': (f"{err['created_at'][:16].replace('T', ' ')} · {err['status']} · {err['error'] or '—'} · "
+                                   f"{err['purpose']}") if err else '—'})
+    return out
+
+
+def _clock(stamp):
+    return store.local_now().fromtimestamp(int(stamp), store.ISTANBUL).strftime('%d.%m %H.%M.%S')
+
+
+def live_snapshot(db, since):
+    """Canlı görev akışı: yalnız veritabanındaki gerçek görev, rapor, ileti ve onay kayıtları (benzetim/animasyon yok)."""
+    config = store.settings(db)
+    health = scheduler_health(db, config)
+    since = max(int(since), store.epoch() - 6 * 3600)
+    now = store.epoch()
+    local = store.local_now()
+    agent_rows = []
+    for agent in agents.ORDER:
+        st = agent_state(db, agent, config, health)
+        running = db.execute("SELECT title,updated_at FROM nexus_tasks WHERE agent=? AND status='calisiyor' ORDER BY updated_at LIMIT 1",
+                             (agent,)).fetchone()
+        last = st['last']
+        next_at, next_routine = st['next']
+        agent_rows.append({
+            'ajan': agents.name(agent), 'kod': agent, 'durum': WORK[st['work']][0], 'durum_kod': st['work'], 'neden': st['why'],
+            'simdi': (f"{running['title']} ({now - int(running['updated_at'])} sn)" if running else 'Boşta'),
+            'son': (f"{_clock(last['updated_at'])} · {last['title']} · {'tamamlandı' if last['status'] == 'tamamlandi' else 'başarısız'}"
+                    if last else 'Henüz çalışmadı'),
+            'hata': (last['error'] if last and last['status'] == 'basarisiz' else ''),
+            'sonraki': f"{next_at.strftime('%d.%m %H.%M')} · {labels.routine(next_routine['id'])}",
+            'bekleyen': st['pending']})
+    events = []
+    for t in db.execute('SELECT id,agent,kind,title,status,created_by,error,result,updated_at,created_at FROM nexus_tasks '
+                        'WHERE updated_at>? ORDER BY updated_at DESC LIMIT 120', (since,)).fetchall():
+        who = labels.actor(t['created_by'])
+        delegated = t['created_by'] in agents.AGENTS
+        text = {'tamamlandi': 'Görev tamamlandı', 'basarisiz': 'Görev başarısız', 'calisiyor': 'Görev çalışıyor',
+                'bekliyor': 'Görev aktarıldı' if delegated else 'Görev kuyruğa alındı', 'iptal': 'Görev iptal edildi',
+                'onay_bekliyor': 'Görev onay bekliyor'}[t['status']]
+        detail = t['error'] if t['status'] == 'basarisiz' else (t['result'] or '')[:220] if t['status'] == 'tamamlandi' else ''
+        events.append({'id': f"t:{t['id']}:{t['status']}", 'zaman': int(t['updated_at']), 'saat': _clock(t['updated_at']),
+                       'tur': 'aktarim' if delegated and t['status'] == 'bekliyor' else t['status'],
+                       'ajan': agents.name(t['agent']),
+                       'metin': f"{text}: {t['title']}" + (f" ({who} → {agents.name(t['agent'])})" if delegated else f" · {who}"),
+                       'ayrinti': detail, 'seviye': 'kritik' if t['status'] == 'basarisiz' else 'bilgi'})
+    for r in db.execute('SELECT id,agent,title,level,kind,body,stamp FROM nexus_reports WHERE stamp>? ORDER BY stamp DESC LIMIT 80',
+                        (since,)).fetchall():
+        events.append({'id': f"r:{r['id']}", 'zaman': int(r['stamp']), 'saat': _clock(r['stamp']), 'tur': 'rapor',
+                       'ajan': agents.name(r['agent']), 'metin': f"Rapor üretildi: {r['title']} ({labels.LEVEL[r['level']]}"
+                       + (f", {labels.REPORT_KIND[r['kind']]}" if r['kind'] in ('benzetim', 'gercek_test') else '') + ')',
+                       'ayrinti': r['body'].splitlines()[0][:220], 'seviye': r['level']})
+    for m in db.execute('SELECT id,sender,recipient,body,stamp FROM nexus_messages WHERE stamp>? ORDER BY stamp DESC LIMIT 60',
+                        (since,)).fetchall():
+        events.append({'id': f"m:{m['id']}", 'zaman': int(m['stamp']), 'saat': _clock(m['stamp']),
+                       'tur': 'aktarim' if m['body'].startswith('Görev devredildi') else 'ileti',
+                       'ajan': labels.actor(m['sender']), 'metin': f"{labels.actor(m['sender'])} → {labels.actor(m['recipient'])}",
+                       'ayrinti': m['body'][:220], 'seviye': 'bilgi'})
+    for a in db.execute('SELECT id,agent,action,summary,status,created_at,decided_at FROM nexus_approvals WHERE created_at>? OR '
+                        'decided_at>? ORDER BY created_at DESC LIMIT 40', (since, since)).fetchall():
+        stamp = int(a['decided_at'] or a['created_at'])
+        events.append({'id': f"a:{a['id']}:{a['status']}", 'zaman': stamp, 'saat': _clock(stamp), 'tur': 'onay',
+                       'ajan': agents.name(a['agent']),
+                       'metin': f"Onay {'istendi' if a['status'] == 'bekliyor' else labels.APPROVAL_STATUS.get(a['status'], a['status']).lower()}: "
+                                f"{labels.get(labels.APPROVAL, a['action'])}", 'ayrinti': a['summary'][:220], 'seviye': 'uyari'})
+    events.sort(key=lambda e: e['zaman'], reverse=True)
+    beat = health['beat']
+    return {'simdi': now, 'saat': _clock(now), 'dongu': {'durum': health['state'], 'aciklama': health['text'],
+                                                         'son': _clock(beat['at']) if beat.get('at') else 'hiç çalışmadı',
+                                                         'son_calisan': int(beat.get('executed', 0)) if beat else 0},
+            'ajanlar': agent_rows, 'olaylar': events[:150]}
+
+
+def live_screen(h, c, db, actor, query):
+    snap = live_snapshot(db, store.epoch() - 7200)
+    rows = ''.join(f'<tr data-agent="{c.e(a["kod"])}"><td data-label="Ajan"><strong>{c.e(a["ajan"])}</strong></td>'
+                   f'<td data-label="Durum"><span class="status nexus-w-{c.e(a["durum_kod"])}">{c.e(a["durum"])}</span></td>'
+                   f'<td data-label="Şu anda">{c.e(a["simdi"])}</td><td data-label="Son görev">{c.e(a["son"])}'
+                   + (f'<br><small class="nexus-err">{c.e(a["hata"])}</small>' if a['hata'] else '') +
+                   f'</td><td data-label="Sırada">{a["bekleyen"]}</td><td data-label="Sonraki çalışma">{c.e(a["sonraki"])}</td></tr>'
+                   for a in snap['ajanlar'])
+    events = ''.join(f'<li class="nexus-ev nexus-ev-{c.e(e["tur"])}" data-id="{c.e(e["id"])}"><time>{c.e(e["saat"])}</time> '
+                     f'<strong>{c.e(e["ajan"])}</strong> {c.e(e["metin"])}'
+                     + (f'<br><span>{c.e(e["ayrinti"])}</span>' if e['ayrinti'] else '') + '</li>' for e in snap['olaylar'])
+    return (f'<section class="card" id="nexus-live" data-since="{snap["simdi"]}" data-prefix="{c.e(h.server.public_prefix)}">'
+            f'<h2>Ajanlar şu anda ne yapıyor?</h2><p class="nexus-meta" id="live-loop">{c.e(snap["dongu"]["aciklama"])} '
+            f'Son döngü: {c.e(snap["dongu"]["son"])}.</p>'
+            '<p class="nexus-meta">Bu ekran yalnız veritabanındaki gerçek kayıtları gösterir ve 5 saniyede bir yenilenir. '
+            f'Son güncelleme: <span id="live-time">{c.e(snap["saat"])}</span>.</p>'
+            '<div class="overflow"><table><thead><tr><th>Ajan</th><th>Durum</th><th>Şu anda</th><th>Son görev</th><th>Sırada</th>'
+            f'<th>Sonraki çalışma</th></tr></thead><tbody id="live-agents">{rows}</tbody></table></div></section>'
+            '<section class="card"><h2>Canlı olay akışı (son 2 saat)</h2><p class="nexus-meta">Görev başlangıçları, tamamlananlar, '
+            'başarısız görevlerin gerçek nedenleri, ajanlar arası aktarımlar, üretilen raporlar ve onaylar.</p>'
+            f'<ol class="nexus-feed" id="live-feed" aria-live="polite">{events or "<li class=\"nexus-ev\">Son 2 saatte kayıt yok.</li>"}</ol></section>'
+            '<script src="/nexus/nexus-live.js" defer></script>')
+
+
+def model_status(db):
+    """LARA'nın kullanabileceği bulut model zinciri (anahtar değerleri gösterilmez)."""
+    if llm._backend['fn']:
+        return {'model': True, 'zincir': ['Test arka ucu'], 'gercek': False, 'not': 'Benzetim: test model arka ucu etkin.'}
+    import ai_providers
+    try:
+        config = ai_providers.settings()
+        chain = []
+        for entry in ai_providers._chain('dialog', config):
+            why = ai_providers.eligibility(entry['provider'], entry['model'], 'synthetic', config)
+            chain.append(f"{labels.get(labels.PROVIDER, entry['provider'])} ({entry['model']}): {'hazır' if why is None else why}")
+    except Exception as exc:
+        return {'model': False, 'zincir': [], 'gercek': True, 'not': f'Model ayarları okunamadı ({type(exc).__name__}).'}
+    ready = llm.available(db, 'lara')
+    return {'model': ready, 'zincir': chain, 'gercek': True,
+            'not': 'Gerçek bulut model bağlantısı.' if ready else 'Uygun ücretsiz model yok; LARA yanıt veremez.'}
+
+
+def voice_panel(h, c, db, actor, compact=False):
+    """LARA sesli görüşme bileşeni (genel bakış üst bölümü ve LARA ekranı)."""
+    config = store.settings(db)
+    realtime = config['realtime_approved'] and len(os.getenv('OPENAI_API_KEY', '')) >= 20
+    return (f'<section class="card nexus-voice{" compact" if compact else ""}" id="lara-voice" data-csrf="{c.e(actor["csrf"])}" '
+            f'data-prefix="{c.e(h.server.public_prefix)}">'
+            '<div class="nexus-voice-head"><div class="nexus-avatar lara" aria-hidden="true">L</div><div>'
+            '<h2>LARA ile Konuş</h2><p class="nexus-meta">Görüşmeyi bir kez başlatın; siz bitirene kadar karşılıklı '
+            'konuşursunuz. LARA konuşurken sözünü kesebilirsiniz.</p></div>'
+            '<div class="nexus-voice-state" id="lara-state" role="status" data-state="hazir"><span class="dot"></span>'
+            '<span class="text">Hazır</span></div></div>'
+            '<p class="nexus-meta" id="lara-model">Model bağlantısı denetleniyor…</p>'
+            '<div class="nexus-voice-controls">'
+            '<button type="button" id="lara-start" class="primary">Görüşmeyi başlat</button>'
+            '<button type="button" id="lara-stop" class="danger" disabled>Görüşmeyi sonlandır</button>'
+            '<button type="button" id="lara-mic" disabled aria-pressed="false">Mikrofon: kapalı</button>'
+            '<button type="button" id="lara-speaker" aria-pressed="true">Ses: açık</button>'
+            + ('' if compact else '<button type="button" id="lara-check">Tarayıcı ses testi</button>') +
+            '<label class="nexus-engine">Ses motoru<select id="lara-engine"><option value="browser">Tarayıcı (ücretsiz)</option>'
+            f'<option value="realtime"{"" if realtime else " disabled"}>OpenAI Realtime (ücretli{"" if realtime else ", kapalı"})</option>'
+            '</select></label></div>'
+            f'<ol id="lara-log" class="nexus-log{" short" if compact else ""}" aria-live="polite"></ol>'
+            '<form id="lara-text" class="nexus-text"><label class="sr-only" for="lara-input">LARA\'ya yazın</label>'
+            '<input id="lara-input" autocomplete="off" maxlength="2000" placeholder="İsterseniz yazarak da konuşabilirsiniz" disabled>'
+            '<button id="lara-send" disabled>Gönder</button></form>'
+            '<audio id="lara-audio" autoplay></audio></section><script src="/nexus/nexus.js" defer></script>')
+
+
 def overview(h, c, db, actor, query):
     config = store.settings(db)
-    state = runtime.scheduler_state()
-    status = ('<span class="status status-rejected">ACİL DURDURMA</span>' if config['emergency_stop'] else
-              '<span class="status status-approved">Çalışıyor</span>' if config['running'] else
-              '<span class="status status-pending">Duraklatıldı</span>')
+    health = scheduler_health(db, config)
+    beat = health['beat']
+    system = ('<span class="status status-rejected">Acil durdurma</span>' if config['emergency_stop'] else
+              '<span class="status status-approved">Sistem çalışıyor</span>' if config['running'] else
+              '<span class="status status-pending">Sistem duraklatıldı</span>')
+    loop_css = {'calisiyor': 'status-approved', 'duraklatildi': 'status-pending'}.get(health['state'], 'status-rejected')
     controls = (_post(c, actor, '/nexus/islem/sistem', c.hidden('islem', 'duraklat' if config['running'] else 'baslat'),
                       'Sistemi duraklat' if config['running'] else 'Sistemi başlat')
                 + _post(c, actor, '/nexus/islem/sistem', c.hidden('islem', 'tick'), 'Döngüyü şimdi çalıştır')
                 + (_post(c, actor, '/nexus/islem/sistem', c.hidden('islem', 'acil_kaldir') +
                          '<label>Onay metni<input name="onay" placeholder="ACİL DURDURMAYI KALDIR" required></label>',
                          'Acil durdurmayı kaldır') if config['emergency_stop'] else
-                   _post(c, actor, '/nexus/islem/sistem', c.hidden('islem', 'acil_durdur'), 'TÜM SİSTEMİ ACİL DURDUR', 'danger')))
-    head = c.card('Sistem durumu', f'<p>{status} · Zamanlayıcı: {"etkin" if state["alive"] else "kapalı (ERNASA_NEXUS_SCHEDULER=1 ile açılır)"}'
-                  f' · Son döngü: {_ago(state["last"])} · Model: {"hazır" if llm.available(db, "lara") else "kullanılamıyor"}'
-                  f' · Bugünkü harcama: {store.money(store.spent(db))}</p><div class="nexus-actions">{controls}</div>')
+                   _post(c, actor, '/nexus/islem/sistem', c.hidden('islem', 'acil_durdur'), 'Tüm sistemi acil durdur', 'danger')))
+    failed_today = db.execute("SELECT COUNT(*) FROM nexus_tasks WHERE status='basarisiz' AND updated_at>=?",
+                              (store.days_ago(1),)).fetchone()[0]
+    done_today = db.execute("SELECT COUNT(*) FROM nexus_tasks WHERE status='tamamlandi' AND updated_at>=?",
+                            (store.days_ago(1),)).fetchone()[0]
+    stats = ''.join(f'<div><strong>{v}</strong><span>{k}</span></div>' for k, v in (
+        ('Son 24 saatte tamamlanan görev', done_today), ('Son 24 saatte başarısız görev', failed_today),
+        ('Onay bekleyen işlem', db.execute("SELECT COUNT(*) FROM nexus_approvals WHERE status='bekliyor'").fetchone()[0]),
+        ('Bugünkü harcama', store.money(store.spent(db)))))
+    head = ('<section class="card nexus-system"><div class="nexus-system-row"><div><h2>Sistem durumu</h2>'
+            f'<p>{system} <span class="status {loop_css}">Otomatik döngü: {c.e({"calisiyor": "çalışıyor", "duraklatildi": "çalışıyor, sistem duraklatıldı", "kapali": "çalışmıyor", "durdu": "durdu"}[health["state"]])}</span></p>'
+            f'<p class="nexus-meta">{c.e(health["text"])} Son döngü: {_ago(beat.get("at")) if beat.get("at") else "hiç çalışmadı"}'
+            + (f' · son döngüde {int(beat.get("executed", 0))} görev çalıştı' if beat.get('at') else '') +
+            f'</p></div><div class="nexus-actions">{controls}</div></div><div class="nexus-stats">{stats}</div></section>')
     cards = []
     for agent in agents.ORDER:
         spec = agents.AGENTS[agent]
-        value = agents.agent_settings(db, agent)
-        last = db.execute('SELECT title,body,level,stamp,kind FROM nexus_reports WHERE agent=? ORDER BY stamp DESC LIMIT 1', (agent,)).fetchone()
-        pending = db.execute("SELECT COUNT(*) FROM nexus_tasks WHERE agent=? AND status IN ('bekliyor','calisiyor')", (agent,)).fetchone()[0]
-        done = db.execute("SELECT COUNT(*) FROM nexus_tasks WHERE agent=? AND status='tamamlandi' AND updated_at>=?",
-                          (agent, store.days_ago(1))).fetchone()[0]
-        active = value['active'] and not value['killed']
-        badge = (f'<span class="status {"status-approved" if active else "status-rejected"}">'
-                 f'{"Aktif" if active else "Durduruldu" if value["killed"] else "Pasif"}</span>')
-        runs = ''.join(_post(c, actor, '/nexus/islem/ajan', c.hidden('ajan', agent) + c.hidden('islem', 'calistir') +
-                             c.hidden('arac', tool), f'▶ {tool}') for tool in spec['tools'] if tool in tools.ROUTINES)
-        kill = _post(c, actor, '/nexus/islem/ajan', c.hidden('ajan', agent) + c.hidden('islem', 'baslat' if value['killed'] else 'durdur'),
-                     'Yeniden başlat' if value['killed'] else 'Acil durdur', '' if value['killed'] else 'danger')
-        report = (f'<p class="nexus-report"><span class="status {LEVEL[last["level"]]}">{c.e(last["level"])}</span> {_source(c, last["kind"])} '
-                  f'<strong>{c.e(last["title"])}</strong> · {_ago(last["stamp"])}<br>{c.e(last["body"][:260])}</p>'
-                  if last else '<p class="nexus-report">Henüz rapor yok.</p>')
-        local = store.local_now()
-        plan = ''.join(f'<li><strong>{c.e(r["id"])}</strong>: {c.e(agents.schedule_text(r))} · sonraki '
-                       f'{agents.next_run(r, local).strftime("%d.%m %H:%M")}</li>' for r in spec['routines'])
+        st = agent_state(db, agent, config, health)
+        label, css = WORK[st['work']]
+        enabled_css = {'Etkin': 'status-approved', 'Pasif': 'status-pending', 'Durduruldu': 'status-rejected'}[st['enabled']]
+        report = db.execute('SELECT title,body,level,stamp,kind FROM nexus_reports WHERE agent=? ORDER BY stamp DESC LIMIT 1',
+                            (agent,)).fetchone()
+        last = st['last']
+        last_text = (f'{_ago(last["updated_at"])} · {c.e(last["title"])} · '
+                     f'{"başarılı" if last["status"] == "tamamlandi" else "başarısız"}' if last else 'Henüz çalışmadı')
+        next_at, next_routine = st['next']
+        result = (f'<span class="status {LEVEL[report["level"]]}">{c.e(labels.LEVEL[report["level"]])}</span>{_source(c, report["kind"])} '
+                  f'{c.e(report["body"].splitlines()[0][:200])}' if report else 'Henüz rapor yok.')
+        options = ''.join(f'<option value="{c.e(t)}">{c.e(labels.routine(t))}</option>' for t in spec['tools'] if t in tools.ROUTINES)
+        run = _post(c, actor, '/nexus/islem/ajan', c.hidden('ajan', agent) + c.hidden('islem', 'calistir') +
+                    f'<label class="sr-only" for="run-{agent}">Görev seçin</label><select id="run-{agent}" name="arac">{options}</select>',
+                    'Şimdi çalıştır', 'nexus-run')
+        kill = _post(c, actor, '/nexus/islem/ajan', c.hidden('ajan', agent) + c.hidden('islem', 'baslat' if st['settings']['killed'] else 'durdur'),
+                     'Yeniden başlat' if st['settings']['killed'] else 'Acil durdur', '' if st['settings']['killed'] else 'danger')
+        talk = ('<button type="button" class="primary nexus-talk" data-lara-start>LARA ile Konuş</button>' if agent == 'lara' else '')
         duties = ''.join(f'<li>{c.e(d)}</li>' for d in spec['duties'])
-        cards.append(f'<article class="card nexus-agent" id="{agent}"><header><h2>{c.e(spec["name"])}</h2>{badge}</header>'
-                     f'<p class="nexus-title">{c.e(spec["title"])}</p>'
-                     f'<details><summary>Görev tanımı</summary><ul class="nexus-list">{duties}</ul></details>'
-                     f'<p class="nexus-meta">Çalışma zamanları{"" if config["running"] and state["alive"] else " (döngü kapalıyken çalışmaz)"}:</p>'
-                     f'<ul class="nexus-list nexus-plan">{plan}</ul>{report}'
-                     f'<p class="nexus-meta">Bekleyen görev: {pending} · Son 24 saatte tamamlanan: {done} · Bugünkü maliyet: '
-                     f'{store.money(store.spent(db, agent=agent))}</p><div class="nexus-actions">{runs}{kill}</div></article>')
+        plan = ''.join(f'<li>{c.e(labels.routine(r["id"]))}: {c.e(agents.schedule_text(r))}</li>' for r in spec['routines'])
+        cards.append(
+            f'<article class="card nexus-agent" id="{agent}" data-work="{st["work"]}">'
+            f'<header><div class="nexus-avatar {agent}" aria-hidden="true">{c.e(spec["name"][0])}</div><div><h2>{c.e(spec["name"])}</h2>'
+            f'<p class="nexus-title">{c.e(spec["title"])}</p></div></header>'
+            f'<p class="nexus-badges"><span class="status {css}">{c.e(label)}</span> <span class="status {enabled_css}">{c.e(st["enabled"])}</span></p>'
+            f'<p class="nexus-why">{c.e(st["why"])}</p>'
+            f'<dl class="nexus-facts"><dt>Uzmanlık</dt><dd>{c.e(spec["expertise"])}</dd>'
+            f'<dt>Son çalışma</dt><dd>{last_text}</dd>'
+            f'<dt>Sonraki çalışma</dt><dd>{next_at.strftime("%d.%m.%Y %H.%M")} · {c.e(labels.routine(next_routine["id"]))}</dd>'
+            f'<dt>Son sonuç</dt><dd>{result}</dd>'
+            f'<dt>Bugün</dt><dd>{st["tasks_today"]} görev · {c.e(store.money(store.spent(db, agent=agent)))}</dd></dl>'
+            f'<details><summary>Görev tanımı ve çalışma takvimi</summary><ul class="nexus-list">{duties}</ul>'
+            f'<ul class="nexus-list nexus-plan">{plan}</ul></details>'
+            f'<div class="nexus-card-actions">{talk}{run}{kill}</div></article>')
     messages = db.execute('SELECT sender,recipient,body,stamp FROM nexus_messages ORDER BY stamp DESC LIMIT 15').fetchall()
-    feed = c.table(('Zaman', 'Kimden', 'Kime', 'İleti'), [(_ago(m['stamp']), c.e(agents.name(m['sender'])),
-                                                          c.e(agents.name(m['recipient'])), c.e(m['body'][:200])) for m in messages])
-    return head + f'<div class="nexus-grid">{"".join(cards)}</div>' + c.card('Ajanlar arası iletişim (son 15)', feed)
+    feed = c.table(('Zaman', 'Kimden', 'Kime', 'İleti'), [(_ago(m['stamp']), c.e(labels.actor(m['sender'])),
+                                                          c.e(labels.actor(m['recipient'])), c.e(m['body'][:200])) for m in messages])
+    return (voice_panel(h, c, db, actor, compact=True) + head + f'<div class="nexus-grid">{"".join(cards)}</div>'
+            + c.card('Ajanlar arası iletişim (son 15 ileti)', feed))
 
 
 def lara_screen(h, c, db, actor, query):
-    config = store.settings(db)
-    model = llm.available(db, 'lara')
-    realtime = config['realtime_approved'] and len(os.getenv('OPENAI_API_KEY', '')) >= 20
-    return (f'<section class="card nexus-voice" id="lara-voice" data-csrf="{c.e(actor["csrf"])}" data-prefix="{c.e(h.server.public_prefix)}"'
-            f' data-realtime="{"1" if realtime else "0"}">'
-            '<h2>LARA ile sesli görüşme</h2>'
-            '<p>Mikrofon düğmesine basın ve konuşun. LARA konuşurken sözünü kesebilirsiniz; hemen susar ve sizi dinler. '
-            'Tarayıcı motoru Chrome/Edge konuşma tanımasını ve Türkçe sesini kullanır (ücretsizdir; ses tanıma tarayıcı '
-            'sağlayıcısında işlenir). Gerçek zamanlı motor OpenAI Realtime kullanır (ücretlidir, kurucu onayı gerekir).</p>'
-            f'<p class="nexus-meta">Model durumu: {"hazır" if model else "kullanılamıyor — Gemini/Groq anahtarı veya kurucu izni gerekli"}'
-            f' · Gerçek zamanlı ses: {"açık" if realtime else "kapalı"}</p>'
-            '<div class="nexus-actions"><label>Ses motoru<select id="lara-engine">'
-            '<option value="browser">Tarayıcı (ücretsiz)</option>'
-            f'<option value="realtime"{"" if realtime else " disabled"}>Gerçek zamanlı (OpenAI Realtime, ücretli)</option>'
-            '</select></label><button type="button" id="lara-start">Görüşmeyi başlat</button>'
-            '<button type="button" id="lara-mic" disabled aria-pressed="false">🎙 Konuş</button>'
-            '<button type="button" id="lara-stop" class="danger" disabled>Görüşmeyi bitir</button>'
-            '<button type="button" id="lara-check">Tarayıcı ses testi</button></div>'
-            '<p id="lara-state" role="status" class="nexus-meta">Hazır.</p>'
-            '<ol id="lara-log" class="nexus-log" aria-live="polite"></ol>'
-            '<form id="lara-text" class="inline-form"><label>Yazarak da konuşabilirsiniz<input id="lara-input" autocomplete="off" '
-            'maxlength="2000" disabled></label><button disabled id="lara-send">Gönder</button></form>'
-            '<audio id="lara-audio" autoplay></audio></section>'
-            '<script src="/nexus/nexus.js" defer></script>')
+    sessions = db.execute("SELECT s.id,s.created_at,c.seconds,c.provider FROM nexus_sessions s LEFT JOIN nexus_calls c ON c.session_id=s.id "
+                          "WHERE s.channel='tarayici' AND s.party='kurucu' ORDER BY s.created_at DESC LIMIT 10").fetchall()
+    history = []
+    for row in sessions:
+        turns = db.execute('SELECT role,content FROM nexus_turns WHERE session_id=? ORDER BY seq', (row['id'],)).fetchall()
+        if not turns:
+            continue
+        lines = ''.join(f'<li class="{"user" if t["role"] == "user" else "lara"}"><strong>{"Siz" if t["role"] == "user" else "LARA"}:</strong> '
+                        f'{c.e(t["content"])}</li>' for t in turns)
+        seconds = int(row['seconds'] or 0)
+        history.append(f'<details><summary>{_ago(row["created_at"])} · {len(turns)} ileti · {seconds // 60} dk {seconds % 60} sn · '
+                       f'{c.e(labels.get(labels.PROVIDER, row["provider"] or "browser"))}</summary><ol class="nexus-log">{lines}</ol></details>')
+    memory = db.execute("SELECT summary,stamp FROM nexus_memory WHERE scope='kurucu' ORDER BY stamp DESC LIMIT 6").fetchall()
+    notes = ''.join(f'<li>{_ago(m["stamp"])} · {c.e(m["summary"][:300])}</li>' for m in memory)
+    return (voice_panel(h, c, db, actor)
+            + c.card('Görüşme geçmişi', ''.join(history) or '<p>Henüz görüşme yok.</p>')
+            + c.card('LARA\'nın hatırladıkları', f'<ul class="nexus-list">{notes}</ul>' if notes else '<p>Henüz kayıtlı hafıza yok.</p>'))
 
 
 def tasks_screen(h, c, db, actor, query):
     approvals = db.execute("SELECT * FROM nexus_approvals WHERE status='bekliyor' ORDER BY created_at DESC LIMIT 50").fetchall()
-    rows = [(c.e(_ago(a['created_at'])), c.e(agents.name(a['agent'])), c.e(a['action']), c.e(a['summary']),
+    rows = [(c.e(_ago(a['created_at'])), c.e(agents.name(a['agent'])), c.e(labels.get(labels.APPROVAL, a['action'])), c.e(a['summary']),
              _post(c, actor, '/nexus/islem/onay', c.hidden('id', a['id']) + c.hidden('islem', 'onayla'), 'Onayla') +
              _post(c, actor, '/nexus/islem/onay', c.hidden('id', a['id']) + c.hidden('islem', 'reddet'), 'Reddet'))
             for a in approvals]
     options = [(a, agents.name(a)) for a in agents.ORDER]
-    tool_options = [('', 'Otomatik (ajan seçer)')] + sorted({(t, t) for a in agents.AGENTS.values() for t in a['tools'] if t in tools.ROUTINES})
+    tool_options = [('', 'Otomatik (ajan seçer)')] + sorted({(t, labels.routine(t)) for a in agents.AGENTS.values() for t in a['tools'] if t in tools.ROUTINES}, key=lambda x: x[1])
     assign = c.form('/nexus/islem/gorev', actor, c.select('Ajan', 'ajan', options) + c.inp('Görev', 'baslik') +
-                    c.select('Araç', 'arac', tool_options, required=False) +
+                    c.select('Görev türü', 'arac', tool_options, required=False) +
                     '<label><input type="checkbox" name="hemen" value="1"> Hemen çalıştır</label>', 'Görevi ata')
     status = query.get('durum', '')
     sql, params = 'SELECT * FROM nexus_tasks', []
@@ -601,8 +864,8 @@ def tasks_screen(h, c, db, actor, query):
         params.append(status)
     tasks = db.execute(sql + ' ORDER BY updated_at DESC LIMIT 100', params).fetchall()
     filters = ' · '.join(f'<a href="/nexus/gorevler?durum={k}">{v}</a>' for k, v in TASK_STATUS.items())
-    task_rows = [(c.e(_ago(t['updated_at'])), c.e(agents.name(t['agent'])), c.e(t['title']), c.e(t['kind']),
-                  c.e(agents.name(t['created_by']) if t['created_by'] in agents.AGENTS else t['created_by']),
+    task_rows = [(c.e(_ago(t['updated_at'])), c.e(agents.name(t['agent'])), c.e(t['title']), c.e(labels.get(labels.TASK_KIND, t['kind'])),
+                  c.e(labels.actor(t['created_by'])),
                   f'<span class="status">{c.e(TASK_STATUS.get(t["status"], t["status"]))}</span>',
                   c.e((t['error'] or t['result'])[:220])) for t in tasks]
     return (c.card(f'Onay bekleyen işlemler ({len(approvals)})', c.table(('Zaman', 'Ajan', 'İşlem', 'Özet', 'Karar'), rows))
@@ -616,16 +879,15 @@ def matrix_screen(h, c, db, actor, query):
     for agent in agents.ORDER:
         spec = agents.AGENTS[agent]
         value = agents.agent_settings(db, agent)
-        plan = '; '.join(f"{r['id']} ({'her ' + str(r.get('every')) + ' dk' if r['cadence'] == 'tick' else 'günlük ' + r['at'] if r['cadence'] == 'daily' else 'haftalık ' + ('Pzt Sal Çrş Prş Cum Cmt Paz'.split()[r['weekday']]) + ' ' + r['at']})"
-                         for r in spec['routines'])
-        tool_boxes = ''.join(f'<label><input type="checkbox" name="arac_{t}" value="1"{"" if t in value["disabled_tools"] else " checked"}> {c.e(t)}</label>'
+        plan = '; '.join(f"{labels.routine(r['id'])} ({agents.schedule_text(r).lower()})" for r in spec['routines'])
+        tool_boxes = ''.join(f'<label><input type="checkbox" name="arac_{t}" value="1"{"" if t in value["disabled_tools"] else " checked"}> {c.e(labels.routine(t))}</label>'
                              for t in spec['tools'])
         fields = (c.hidden('ajan', agent) + c.hidden('islem', 'matris') +
                   f'<label><input type="checkbox" name="aktif" value="1"{" checked" if value["active"] else ""}> Aktif</label>' +
                   c.select('Otonomi', 'otonomi', list(agents.AUTONOMY.items()), value['autonomy']) +
                   c.inp('Günlük model çağrısı sınırı', 'llm', value['llm_daily_calls'], 'number') +
                   c.inp('Günlük bütçe (TL, 0 = yalnız genel limit)', 'butce', f"{value['budget_daily_minor'] / 100:.2f}".replace('.', ','),
-                        required=False) + f'<fieldset><legend>İzinli araçlar</legend>{tool_boxes}</fieldset>')
+                        required=False) + f'<fieldset><legend>İzinli görevler ve yetenekler</legend>{tool_boxes}</fieldset>')
         rows = (('Uzmanlık', spec['expertise']), ('Görev ve sorumluluklar', '; '.join(spec['duties'])),
                 ('Veri erişimi', '; '.join(spec['data'])), ('Otonom çalışma sınırı', spec['autonomy']),
                 ('Günlük çalışma planı', plan), ('Raporlama', spec['reporting']),
@@ -633,7 +895,7 @@ def matrix_screen(h, c, db, actor, query):
         table = '<dl class="nexus-matrix">' + ''.join(f'<dt>{c.e(k)}</dt><dd>{c.e(v)}</dd>' for k, v in rows) + '</dl>'
         blocks.append(f'<section class="card" id="{agent}"><h2>{c.e(spec["name"])} · {c.e(spec["title"])}</h2>{table}'
                       + _post(c, actor, '/nexus/islem/ajan', f'<div class="fields">{fields}</div>', 'Yetkileri kaydet') + '</section>')
-    return '<p>Her ajanın görev tanımı ve yetkileri. Değişiklikler denetim kaydına yazılır.</p>' + ''.join(blocks)
+    return '<p>Her ajanın görev tanımı ve yetkileri burada yönetilir. Değişiklikler denetim kaydına yazılır.</p>' + ''.join(blocks)
 
 
 def calls_screen(h, c, db, actor, query):
@@ -669,10 +931,10 @@ def calls_screen(h, c, db, actor, query):
 
     def call_row(r):
         estimated = ' (tahmini' + (', deftere işlenmedi)' if r['provider'] == 'simulation' else ')') if int(r['cost_estimated']) else ''
-        return (c.e(_ago(r['started_at'])), c.e({'gelen': 'Gelen', 'giden': 'Giden', 'tarayici': 'Tarayıcı'}[r['direction']]),
-                c.e(r['party']), c.e(r['legal_name'] or r['number_masked'] or '—'), c.e(r['provider']),
-                c.e(CALL_STATUS.get(r['status'], r['status'])), f"{int(r['seconds']) // 60}:{int(r['seconds']) % 60:02d}",
-                c.e(store.money(r['cost_try_minor']) + estimated), c.e(r['outcome'] or '—'), c.e(r['summary'][:200] or '—'))
+        return (c.e(_ago(r['started_at'])), c.e(labels.get(labels.DIRECTION, r['direction'])),
+                c.e(labels.get(labels.PARTY, r['party'])), c.e(r['legal_name'] or r['number_masked'] or '—'),
+                c.e(labels.get(labels.PROVIDER, r['provider'])), c.e(labels.get(labels.CALL_STATUS, r['status'])), f"{int(r['seconds']) // 60}:{int(r['seconds']) % 60:02d}",
+                c.e(store.money(r['cost_try_minor']) + estimated), c.e(labels.outcome(r['outcome'])), c.e(r['summary'][:200] or '—'))
     real = [r for r in calls if r['provider'] != 'simulation']
     simulated = [r for r in calls if r['provider'] == 'simulation']
     headers = ('Başlangıç', 'Yön', 'Taraf', 'Firma/Numara', 'Sağlayıcı', 'Durum', 'Süre', 'Maliyet', 'Sonuç', 'Özet')
@@ -711,8 +973,9 @@ def calls_screen(h, c, db, actor, query):
                       'Bağla')
         if lead['call_status'] != 'ret':
             acts += _post(c, actor, '/nexus/islem/aday', c.hidden('id', lead['id']) + c.hidden('islem', 'ret'), 'Ret listesine al', 'danger')
-        lead_rows.append((c.e(lead['legal_name']), c.e(f"{lead['sector']} · {lead['city']}"), c.e(lead['category']), c.e(lead['score']),
-                          c.e(store.mask_phone(lead['phone']) or 'yok'), c.e(lead['call_status']), c.e(why or 'uygun'), acts))
+        lead_rows.append((c.e(lead['legal_name']), c.e(f"{lead['sector']} · {lead['city']}"), c.e(labels.get(labels.SEGMENT_CATEGORY, lead['category'])), c.e(lead['score']),
+                          c.e(store.mask_phone(lead['phone']) or 'yok'), c.e(labels.get(labels.LEAD_STATUS, lead['call_status'])),
+                          c.e(why or 'Aranabilir'), acts))
     suppressions = db.execute('SELECT COUNT(*) FROM nexus_suppressions').fetchone()[0]
     importer = c.form('/nexus/islem/ice-aktar', actor, '<label>NOVA veri havuzu JSON (nova-veri-havuzu-YYYYAAGG.json içeriği)'
                       '<textarea name="veri" rows="6" required></textarea></label>', 'İçe aktar')
@@ -733,7 +996,8 @@ def cost_screen(h, c, db, actor, query):
                      c.e(store.money(value['budget_daily_minor']) if value['budget_daily_minor'] else '—')))
     by_kind = db.execute('SELECT kind, provider, COUNT(*) AS n, COALESCE(SUM(try_minor),0) AS m, COALESCE(SUM(usd_micros),0) AS u, '
                          'MAX(estimated) AS e FROM nexus_costs WHERE month=? GROUP BY kind, provider', (store.month(),)).fetchall()
-    kind_rows = [(c.e(r['kind']), c.e(r['provider']), c.e(r['n']), c.e(store.money(r['m'])), c.e(f"{int(r['u']) / 1e6:.4f} $"),
+    kinds = {'llm': 'Yapay zekâ modeli', 'telefon': 'Telefon', 'realtime': 'Gerçek zamanlı ses'}
+    kind_rows = [(c.e(kinds.get(r['kind'], r['kind'])), c.e(labels.get(labels.PROVIDER, r['provider'])), c.e(r['n']), c.e(store.money(r['m'])), c.e(f"{int(r['u']) / 1e6:.4f} $"),
                   'evet' if int(r['e']) else 'hayır') for r in by_kind]
     limits = c.form('/nexus/islem/maliyet', actor,
                     c.inp('Günlük toplam limit (TL)', 'gunluk', f"{int(config['daily_limit_try_minor']) / 100:.2f}".replace('.', ',')) +
@@ -753,17 +1017,24 @@ def cost_screen(h, c, db, actor, query):
         last = {r['provider']: r for r in ai_providers.last_tests()}
     except Exception as exc:
         chain, last = f'okunamadı ({type(exc).__name__})', {}
-    key_rows = [(c.e(meta['label']), c.e(meta['env']), 'tanımlı' if ai_providers.key_configured(p) else 'yok',
-                 'ücretli' if meta['paid'] else 'ücretsiz katman',
-                 c.e(f"{last[p]['status']} · {last[p]['created_at'][:16]}" if p in last else 'test yok'))
-                for p, meta in ai_providers.PROVIDERS.items()]
+    try:
+        diag = provider_diagnostics()
+    except Exception as exc:
+        diag = []
+        chain += f' · teşhis okunamadı ({type(exc).__name__})'
+    key_rows = [(c.e(d['label']), c.e(d['model']), 'tanımlı' if d['key'] else 'yok',
+                 f'<span class="status {"status-approved" if d["ready"] else "status-rejected"}">{c.e(d["why"])}</span>',
+                 c.e(d['today']), c.e(d['last_error']),
+                 c.e(f"{last[d['provider']]['status']} · {last[d['provider']]['created_at'][:16]}" if d['provider'] in last else 'test yok'))
+                for d in diag]
     tests = db.execute("SELECT agent,title,body,level,stamp FROM nexus_reports WHERE kind='gercek_test' ORDER BY stamp DESC LIMIT 6").fetchall()
-    test_rows = [(c.e(_ago(t['stamp'])), c.e(t['title']), f'<span class="status {LEVEL[t["level"]]}">{c.e(t["level"])}</span>',
+    test_rows = [(c.e(_ago(t['stamp'])), c.e(t['title']), f'<span class="status {LEVEL[t["level"]]}">{c.e(labels.LEVEL[t["level"]])}</span>',
                   c.e(t['body'][:400])) for t in tests]
     models = c.card('Bulut modeller (Ollama/yerel model kullanılmaz)', (
         f'<div id="modeller"><p>Sohbet zinciri: <strong>{c.e(chain)}</strong>. Kurucu sohbetinde ücretsiz katman: '
         f'{"açık" if config["allow_free_tier_internal"] else "kapalı"}. Müşteri görüşmelerinde ücretsiz katmana kişisel veri gönderilmez.</p>'
-        + c.table(('Sağlayıcı', 'Ortam değişkeni', 'Anahtar', 'Tür', 'Son bağlantı testi'), key_rows)
+        + c.table(('Sağlayıcı', 'Model', 'Anahtar', 'Durum ve neden', 'Bugün', 'Son hata (zaman · tür · kod · amaç)',
+                   'Son bağlantı testi'), key_rows)
         + '<div class="nexus-actions">'
         + _post(c, actor, '/nexus/islem/ai', c.hidden('islem', 'baglanti'), 'Gemini ve Groq bağlantısını test et (gerçek istek)')
         + _post(c, actor, '/nexus/islem/ai', c.hidden('islem', 'lara_test'), 'LARA\'yı gerçek modelle sına')
@@ -782,12 +1053,13 @@ def reports_screen(h, c, db, actor, query):
         sql += ' WHERE agent=?'
         params.append(agent)
     rows = db.execute(sql + ' ORDER BY stamp DESC LIMIT 60', params).fetchall()
+    
     filters = ' · '.join(f'<a href="/nexus/raporlar?ajan={a}">{c.e(agents.name(a))}</a>' for a in agents.ORDER)
-    items = ''.join(f'<article class="nexus-report-item"><h3><span class="status {LEVEL[r["level"]]}">{c.e(r["level"])}</span> {_source(c, r["kind"])} '
+    items = ''.join(f'<article class="nexus-report-item"><h3><span class="status {LEVEL[r["level"]]}">{c.e(labels.LEVEL[r["level"]])}</span> {_source(c, r["kind"])} '
                     f'{c.e(agents.name(r["agent"]))} · {c.e(r["title"])} <small>{_ago(r["stamp"])}</small></h3>'
-                    f'<p>{c.e(r["body"]).replace(chr(10), "<br>")}</p></article>' for r in rows) or '<p>Rapor yok.</p>'
+                    f'<p>{c.e(r["body"]).replace(chr(10), "<br>")}</p></article>' for r in rows) or '<p>Henüz rapor yok.</p>'
     return c.card('Raporlar', f'<p>Süz: <a href="/nexus/raporlar">Tümü</a> · {filters}</p>{items}')
 
 
-SCREENS = {'/nexus': overview, '/nexus/lara': lara_screen, '/nexus/gorevler': tasks_screen, '/nexus/matris': matrix_screen,
+SCREENS = {'/nexus': overview, '/nexus/canli': live_screen, '/nexus/lara': lara_screen, '/nexus/gorevler': tasks_screen, '/nexus/matris': matrix_screen,
            '/nexus/aramalar': calls_screen, '/nexus/maliyet': cost_screen, '/nexus/raporlar': reports_screen}
