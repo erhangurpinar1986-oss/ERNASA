@@ -104,7 +104,11 @@ def complete(db, agent, messages, *, tools=None, data_class='internal', timeout=
             status = ai_providers._status(exc)
             if status == 429:
                 ai_providers._observe_quota(provider, model, None, ai_providers._quota_block_seconds(exc))
-            reasons.append(f'{provider}: {type(exc).__name__}')
+                ai_providers._record(provider, model, 'quota', error='429')
+                reasons.append(f'{provider}: ücretsiz kota doldu')
+            else:
+                ai_providers._record(provider, model, 'error', error=type(exc).__name__)
+                reasons.append(f'{provider}: bağlantı hatası ({type(exc).__name__})')
             logger.warning('NEXUS LLM %s/%s failed: %s', provider, model, type(exc).__name__)
             continue
         cost = ai_providers.estimate_cost(model, tokens_in, tokens_out) or 0
@@ -117,5 +121,6 @@ def complete(db, agent, messages, *, tools=None, data_class='internal', timeout=
             except ValueError:
                 arguments = {}
             calls.append({'id': call.id, 'name': call.function.name, 'arguments': arguments})
-        return {'content': (message.content or '').strip(), 'tool_calls': calls, 'provider': provider, 'model': model}
+        return {'content': (message.content or '').strip(), 'tool_calls': calls, 'provider': provider, 'model': model,
+                'fallback': [r for r in reasons]}
     raise Unavailable('; '.join(reasons) or 'Uygun model sağlayıcısı yok.')

@@ -169,6 +169,7 @@ DEFAULTS = {
     'phone_voice': {'provider': 'azure', 'voiceId': 'tr-TR-EmelNeural'},
     'phone_transcriber': {'provider': 'deepgram', 'model': 'nova-2', 'language': 'tr'},
     'brief_by_phone': False,
+    'scheduler_heartbeat': {},         # son zamanlayıcı döngüsü (tüm sunucu örnekleri için ortak)
 }
 
 

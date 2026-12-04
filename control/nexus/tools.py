@@ -201,8 +201,9 @@ def ai_health(ctx):
         notes.append(f'Model fiyat tablosu {age} gün önce güncellendi')
     calls = {a: store.llm_calls_today(ctx.db, a) for a in agents.ORDER}
     data['nexus_llm_calls_today'] = calls
-    configured = [p for p, ok in data['keys'].items() if ok]
-    body = (f"Anahtarı tanımlı sağlayıcılar: {', '.join(configured) or 'yok'}. NEXUS bugünkü model çağrısı: "
+    from . import labels
+    configured = [labels.get(labels.PROVIDER, p) for p, ok in data['keys'].items() if ok]
+    body = (f"Anahtarı tanımlı sağlayıcılar: {', '.join(configured) or 'yok'}. NEXUS'ta bugünkü model çağrısı: "
             f"{sum(calls.values())}. " + ('; '.join(notes) if notes else 'Anormallik yok.'))
     out = result('Yapay zekâ sağlık raporu', body, level, data)
     if age > 45:
@@ -251,11 +252,13 @@ def tech_watch(ctx):
         if days <= 30:
             soon.append({**item, 'days_left': days, 'in_use': in_use})
     provider = ctx.config['telephony_provider']
-    notes.append('Telefon sağlayıcısı tanımlı değil; öneri: lisanslı TR SIP/0850 hattı + Vapi (BYO SIP) veya OpenAI Live SIP.'
-                 if provider == 'none' else f'Telefon sağlayıcısı: {provider}.')
+    from . import labels
+    notes.append('Telefon sağlayıcısı seçilmedi (kanal kapalı). Öneri: Netgsm 0850/0216 hattı ile Vapi veya ERNASA SIP köprüsü.'
+                 if provider == 'none' else f'Telefon sağlayıcısı: {labels.get(labels.PROVIDER, provider)}.')
     level = 'uyari' if any(s['in_use'] for s in soon) else 'bilgi'
     body = (f'{len(soon)} izlenen model 30 gün içinde kullanımdan kalkıyor veya kalktı'
-            + (' (' + '; '.join(f"{s['item']}: {s['retires']}" for s in soon) + ')' if soon else '') + '. ' + ' '.join(notes))
+            + (' (' + '; '.join(f"{s['item']}: {'.'.join(reversed(s['retires'].split('-')))}" for s in soon) + ')' if soon else '')
+            + '. ' + ' '.join(notes))
     out = result('Teknoloji izleme', body, level, {'watch': soon, 'telephony_provider': provider})
     for item in soon:
         if item['in_use']:
@@ -316,8 +319,11 @@ def infra_health(ctx):
     uploads = ROOT / 'uploads'
     size = sum(f.stat().st_size for f in uploads.rglob('*') if f.is_file()) if uploads.is_dir() else 0
     level = 'uyari' if latency > 500 else 'bilgi'
-    body = (f'Veritabanı gecikmesi {latency} ms; NEXUS kayıtları {counts}; yükleme klasörü {size // (1024 * 1024)} MB; '
-            f"tanımlı kritik değişken {sum(env.values())}/{len(env)}.")
+    names = {'nexus_tasks': 'görev', 'nexus_reports': 'rapor', 'nexus_calls': 'görüşme', 'nexus_leads': 'müşteri adayı',
+             'nexus_costs': 'maliyet kaydı', 'nexus_audit': 'denetim kaydı'}
+    listed = ', '.join(f'{counts[t] if counts[t] is not None else "?"} {names[t]}' for t in counts)
+    body = (f'Veritabanı gecikmesi {latency} ms. NEXUS kayıtları: {listed}. Yükleme klasörü {size // (1024 * 1024)} MB. '
+            f"Tanımlı kritik ortam değişkeni: {sum(env.values())}/{len(env)}.")
     return result('Altyapı ölçümü', body, level, {'db_latency_ms': latency, 'counts': counts, 'env_present': env,
                                                   'uploads_bytes': size})
 
@@ -406,10 +412,10 @@ def ux_audit(ctx):
         survey = None
     total = sum(len(v) for v in issues.values())
     level = 'uyari' if issues['lang'] or issues['img_alt'] else 'bilgi'
-    body = (f'{len(files)} sayfa tarandı; {total} erişilebilirlik bulgusu (lang: {len(issues["lang"])}, '
+    body = (f'{len(files)} sayfa tarandı; {total} erişilebilirlik bulgusu (dil etiketi: {len(issues["lang"])}, '
             f'alt metin: {len(issues["img_alt"])}, etiketsiz alan: {len(issues["unlabeled_input"])}).'
             + (f' Aday deneyimi: {survey}.' if survey else ''))
-    out = result('UX ve erişilebilirlik denetimi', body, level, {'issues': {k: v[:20] for k, v in issues.items()},
+    out = result('Erişilebilirlik ve kullanıcı deneyimi denetimi', body, level, {'issues': {k: v[:20] for k, v in issues.items()},
                                                                 'pages': len(files), 'survey': survey})
     if level != 'bilgi':
         out['delegate'].append({'agent': 'mert', 'title': 'Erişilebilirlik bulgularını düzelt', 'kind': 'bulgu',
@@ -432,7 +438,7 @@ def security_audit(ctx):
     for name, minimum in SECRETS:
         length = env_length(name)
         required = name in ('ERNASA_IK_CONTROL_KEY',)
-        check(f'{name} ≥ {minimum} karakter', length >= minimum or (not required and length == 0 and name.startswith('ERNASA_NEXUS')
+        check(f'{name} anahtarı en az {minimum} karakter', length >= minimum or (not required and length == 0 and name.startswith('ERNASA_NEXUS')
                                                                     and ctx.config['telephony_provider'] == 'none'),
               'kritik' if required else 'uyari', 'tanımlı değil' if not length else f'{length} karakter')
     check('V10 varsayılan kapalı', os.getenv('ERNASA_ACADEMY_V10', '').lower() not in ('1', 'on', 'true', 'yes'))
@@ -450,7 +456,7 @@ def security_audit(ctx):
     failed = [c for c in checks if not c['ok']]
     level = 'kritik' if any(c['severity'] == 'kritik' for c in failed) else 'uyari' if failed else 'bilgi'
     body = f'{len(checks) - len(failed)}/{len(checks)} kontrol geçti.' + (
-        ' Açık bulgular: ' + '; '.join(f"{c['name']} ({c['detail'] or 'başarısız'})" for c in failed) if failed else '')
+        ' Açık bulgular: ' + '; '.join(f"{c['name']} ({c['detail'] or 'başarısız'})" for c in failed) + '.' if failed else '')
     out = result('Güvenlik denetimi', body, level, {'checks': checks})
     if failed:
         out['delegate'].append({'agent': 'mert', 'title': 'Güvenlik bulgularını gider', 'kind': 'bulgu',

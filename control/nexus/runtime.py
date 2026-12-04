@@ -14,7 +14,7 @@ import threading
 import time
 from contextlib import closing
 
-from . import agents, llm, store, tools
+from . import agents, labels, llm, store, tools
 
 logger = logging.getLogger(__name__)
 MAX_TASKS_PER_TICK = 25
@@ -81,9 +81,8 @@ def schedule_routines(db):
             if not agents.usable(db, agent, routine['id']) or not _due(routine, local):
                 continue
             key = f"{agent}:{routine['id']}:{_period_key(routine, local)}"
-            if create_task(db, agent, tools.ROUTINES[routine['id']].__doc__.strip().splitlines()[0][:120]
-                           if tools.ROUTINES[routine['id']].__doc__ else routine['id'],
-                           kind='rutin', payload={'routine': routine['id']}, created_by='zamanlayici', idem_key=key):
+            if create_task(db, agent, labels.routine(routine['id']), kind='rutin', payload={'routine': routine['id']},
+                           created_by='zamanlayici', idem_key=key):
                 created += 1
     return created
 
@@ -181,7 +180,7 @@ def execute(target, task_id, *, actor='zamanlayici'):
             db.commit()
     except Exception as exc:  # hata ayrıntısı (gizli veri içermeyen tür adı) kaydedilir
         logger.exception('NEXUS task failed')
-        status, error = 'basarisiz', f'{type(exc).__name__}: {str(exc)[:300]}'
+        status, error = 'basarisiz', describe_error(exc)
         with closing(_connect(target)) as db:
             db.execute("UPDATE nexus_tasks SET status='basarisiz',error=?,updated_at=? WHERE id=?", (error, store.epoch(), task_id))
             if task and task['agent'] != 'mert':
@@ -191,22 +190,63 @@ def execute(target, task_id, *, actor='zamanlayici'):
     return status, report_id
 
 
+def describe_error(exc):
+    """Görev hatasının gerçek nedeni (Türkçe başlık + özgün ileti); olası gizli değerler maskelenir."""
+    import re
+    known = {'Unavailable': 'Yapay zekâ modeli kullanılamadı', 'LimitReached': 'Harcama limiti doldu',
+             'TelephonyError': 'Telefon hizmeti hatası', 'OperationalError': 'Veritabanı işlemi tamamlanamadı',
+             'KeyError': 'Beklenen bir kayıt alanı bulunamadı', 'ValueError': 'Geçersiz değer', 'TimeoutError': 'Zaman aşımı',
+             'ConnectionError': 'Bağlantı hatası', 'RateLimitError': 'Sağlayıcı istek sınırı veya kota (HTTP 429)'}
+    name = type(exc).__name__
+    detail = re.sub(r'(sk-|gsk_|AIza|Bearer\s+)[A-Za-z0-9_\-]{6,}', r'\1***', str(exc))[:300]
+    head = known.get(name, 'Beklenmeyen hata')
+    return f'{head}: {detail} ({name})' if detail else f'{head} ({name}).'
+
+
+def recover_interrupted(db, minutes=15):
+    """Sunucu yeniden başlarsa yarım kalan görevler kaybolmaz: yeniden kuyruğa alınır (en çok 3 deneme)."""
+    cutoff = store.epoch() - minutes * 60
+    requeued = db.execute("UPDATE nexus_tasks SET status='bekliyor',error=?,updated_at=? WHERE status='calisiyor' AND updated_at<? "
+                          'AND attempts<3', ('Sunucu yeniden başladığı için yeniden kuyruğa alındı.', store.epoch(), cutoff)).rowcount
+    failed = db.execute("UPDATE nexus_tasks SET status='basarisiz',error=?,updated_at=? WHERE status='calisiyor' AND updated_at<?",
+                        ('Üç denemede tamamlanamadı (sunucu kesintisi).', store.epoch(), cutoff)).rowcount
+    return (requeued or 0) + (failed or 0)
+
+
+def heartbeat(db, value):
+    import socket
+    # Denetim kaydına yazılmaz (her dakika); yalnız ayar satırı güncellenir.
+    db.execute("DELETE FROM nexus_settings WHERE key='scheduler_heartbeat'")
+    db.execute('INSERT INTO nexus_settings(key,value_json,updated_at,updated_by) VALUES(?,?,?,?)',
+               ('scheduler_heartbeat', store.dumps({**value, 'at': store.epoch(), 'host': socket.gethostname()[:40]}),
+                store.epoch(), 'zamanlayici'))
+
+
 def tick(target):
-    """Bir zamanlayıcı döngüsü. Dönen: {'scheduled','executed','skipped'}."""
+    """Bir zamanlayıcı döngüsü. Dönen: {'scheduled','executed','skipped'}. Her döngü kalp atışı yazar."""
     with closing(_connect(target)) as db:
         config = store.settings(db)
         if config['emergency_stop'] or not config['running']:
-            return {'scheduled': 0, 'executed': 0, 'skipped': 'acil_durdurma' if config['emergency_stop'] else 'duraklatildi'}
+            out = {'scheduled': 0, 'executed': 0, 'skipped': 'acil_durdurma' if config['emergency_stop'] else 'duraklatildi'}
+            heartbeat(db, out)
+            db.commit()
+            return out
+        recovered = recover_interrupted(db)
         scheduled = schedule_routines(db)
         db.commit()
         due = [r['id'] for r in db.execute("SELECT id FROM nexus_tasks WHERE status='bekliyor' AND due_at<=? AND NOT "
                                            "(agent='mert' AND kind='bulgu') ORDER BY priority, due_at LIMIT ?",
                                            (store.epoch(), MAX_TASKS_PER_TICK)).fetchall()]
-    executed = 0
+    executed = failed = 0
     for task_id in due:
         state, _ = execute(target, task_id)
         executed += state in ('tamamlandi', 'basarisiz')
-    return {'scheduled': scheduled, 'executed': executed, 'skipped': ''}
+        failed += state == 'basarisiz'
+    out = {'scheduled': scheduled, 'executed': executed, 'failed': failed, 'recovered': recovered, 'skipped': ''}
+    with closing(_connect(target)) as db:
+        heartbeat(db, out)
+        db.commit()
+    return out
 
 
 def run_routine_now(target, agent, routine, actor):
@@ -214,7 +254,7 @@ def run_routine_now(target, agent, routine, actor):
     with closing(_connect(target)) as db:
         if routine not in agents.AGENTS[agent]['tools']:
             raise ValueError('Bu araç bu ajana ait değil.')
-        task_id = create_task(db, agent, f'Elle çalıştırma: {routine}', kind='rutin', payload={'routine': routine},
+        task_id = create_task(db, agent, f'Elle çalıştırma: {labels.routine(routine)}', kind='rutin', payload={'routine': routine},
                               created_by=actor)
         store.audit(db, actor, 'simdi_calistir', agent, routine)
         db.commit()
@@ -298,13 +338,16 @@ _scheduler = {'thread': None, 'stop': None, 'last': None, 'error': ''}
 
 
 def start_scheduler(target, interval=60):
-    """CONTROL ağ geçidinde ERNASA_NEXUS_SCHEDULER=1 ise başlar; sistem ayrıca CONTROL'de 'çalışıyor' olmalıdır."""
+    """CONTROL ağ geçidinde varsayılan olarak başlar (ERNASA_NEXUS_SCHEDULER=0 kapatır). Ajan görevleri yalnız sistem
+    CONTROL'de 'çalışıyor' iken yürütülür; her döngü kalp atışı yazar. İlk döngü 5 saniye sonra."""
     if _scheduler['thread'] and _scheduler['thread'].is_alive():
         return False
     stop = threading.Event()
 
     def loop():
-        while not stop.wait(interval):
+        wait = 5
+        while not stop.wait(wait):
+            wait = interval
             try:
                 tick(target)
                 _scheduler['last'], _scheduler['error'] = int(time.time()), ''
